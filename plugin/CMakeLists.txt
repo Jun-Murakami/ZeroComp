@@ -227,6 +227,15 @@ target_link_libraries(ZeroComp PRIVATE
     $<$<NOT:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>>:WebViewFiles>
 )
 
+# スマホリモート（JmRemote）の製品結線層
+if(ZEROCOMP_ENABLE_REMOTE)
+    target_sources(ZeroComp PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/ZeroCompRemote.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/ZeroCompRemote.h)
+    target_link_libraries(ZeroComp PRIVATE jmremote::juce_adapter)
+    target_compile_definitions(ZeroComp PRIVATE ZEROCOMP_ENABLE_REMOTE=1)
+endif()
+
 # Windows 固有設定
 if(WIN32)
     target_compile_definitions(ZeroComp PRIVATE
