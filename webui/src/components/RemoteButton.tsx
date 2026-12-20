@@ -5,7 +5,7 @@ import type { RemoteInfo } from '../hooks/useRemote';
 
 /**
  * ヘッダーの Remote ボタン: 押すと ON/OFF。
- * - OFF（利用者が切った）: 枠だけ "Remote"
+ * - OFF（利用者が切った）: 枠だけ "Remote: OFF"
  * - Auto（ハブの起動待ち。ハブが動けば自動でつながる）: 枠だけ "Remote: Auto"
  * - Waiting（接続処理中）: OFF と同じ薄い枠 "Remote: Waiting"。押すとその場で OFF
  * - ON（接続済み）: 隣のクレジット（text.secondary）と同じ色を背景に
@@ -20,7 +20,7 @@ export function RemoteButton({ info, onToggle }: { info: RemoteInfo; onToggle: (
       ? 'Remote: Waiting'
       : info.enabled
         ? 'Remote: Auto'
-        : 'Remote';
+        : 'Remote: OFF';
   return (
     <Button
       size='small'
