@@ -30,7 +30,12 @@
   - APVTS とは `useJuceParam.ts` 経由で `useSyncExternalStore` 購読（tearing-free）
   - フェーダーは `ParameterFader`（縦）と `HorizontalParameter`（横、Knee/Attack/Release 用）に一本化
   - `RatioGraph` が Input dB → Output dB の静的カーブを canvas 描画。threshold / ratio / knee を即時反映
+    - キャンバス 2 枚（graph / dot）を重ね、graph はサイズとパラメータが変わったときだけ、動作点のドットは入力レベルが変わったフレームだけ描き直す
   - メーターは 30Hz で `meterUpdate` イベントを購読して canvas 描画
+    - メーターの値とピークホールドは React の state にせず `store/meterStore.ts` に置く（App が state で持つと `meterUpdate` のたびに App 全体が再レンダする）。バー（`VUMeter`）とカーブのドットはストアを購読して rAF で直接描き、ホールドの数値（`MeterHoldText`）は表示する文字列が変わったときだけ再レンダする
+  - `WaveformView` はキャンバス 4 枚（base / wave / labels / line）を重ね、slice が届いたフレームは wave だけ描き直す（無音のまま変わらなければ描き直さない）
+  - キャンバスのサイズは変わったときだけ設定し直し（同じ値でも代入するとバッキングストアの作り直しになる）、解像度は最大 2 倍（`components/hiDpiCanvas.ts`）
+  - THRESHOLD / RATIO / KNEE_DB / AUTO_MAKEUP / SC フィルタのカットオフは `App` で購読しない（`RatioGraph`・`AutoMakeupButton`・`WaveformView`・各フェーダー / スライダーがそれぞれ購読する）。`App` が購読するとフェーダーを動かすたびに `App` 全体が再レンダする
 - **コンプ方針**: `target_dB = computeGainReductionDb(input_dB)` → `envelope` は attack 側で素早く、release 側でゆっくり追従 → ゲイン `g = 10^(-envelope/20)` を全チャネル共通で適用
 
 ### 静的カーブ（ソフトニー）

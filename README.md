@@ -203,7 +203,7 @@ The center panel can be toggled between the transfer-curve / meter layout and os
 - **Above-threshold region (light gray)** — the portion of the virtual input envelope that would cross threshold. Rendered as a muted overlay.
 - **Gain-reduction reflection (red)** — mirrored below the threshold line in real-time. Depth at each slice is the *actual* per-sample gain the compressor applied, so the envelope faithfully reflects attack/release behaviour — including Opto LDR memory.
 - **Right-side strip** — a thin GR bar and a single merged-L/R OUT meter remain visible so level and reduction can still be read at a glance. Metering mode is pinned to Peak here.
-- **Performance** — canvas drawing is paused during window resize to keep drag interactions smooth; it resumes automatically once the ResizeObserver settles.
+- **Performance** — canvas drawing is paused during window resize to keep drag interactions smooth; it resumes automatically once the ResizeObserver settles. The view is split into stacked canvas layers (background/grid, waveform, dB labels, threshold line) so that incoming slices only redraw the waveform layer.
 
 Internally the compressor writes per-sample gain to a scratch buffer that is then aggregated into slices, so the visualization resolution is decoupled from the DAW's block size.
 
@@ -248,8 +248,8 @@ ZeroComp/
 │  │  │  ├─ ParameterFader.tsx    # Vertical fader (linear / log skew, inverted option)
 │  │  │  ├─ HorizontalParameter.tsx
 │  │  │  ├─ ModeSelector.tsx      # Tab-style toggle for VCA / Opto / FET / Vari-Mu
-│  │  │  ├─ RatioGraph.tsx        # Real-time transfer curve with operating-point dot
-│  │  │  ├─ VUMeter.tsx           # Peak / RMS / Momentary meters
+│  │  │  ├─ RatioGraph.tsx        # Real-time transfer curve with operating-point dot (curve and dot on separate canvas layers)
+│  │  │  ├─ VUMeter.tsx           # Peak / RMS / Momentary meters (drawn from the meter store, without React state)
 │  │  │  ├─ WebTransportBar.tsx   # Web-demo only: play / pause / seek / loop / bypass / file upload
 │  │  │  └─ ...
 │  │  ├─ bridge/juce.ts           # Plugin: juce-framework-frontend-mirror wrapper
@@ -257,6 +257,7 @@ ZeroComp/
 │  │  │  ├─ WebAudioEngine.ts     # AudioContext + worklet bridge
 │  │  │  ├─ juce-shim.ts          # Parameter-state drop-in for the frontend-mirror API
 │  │  │  └─ ...
+│  │  ├─ store/meterStore.ts      # Meter values + peak holds outside React state (fed by meterUpdate)
 │  │  └─ hooks/useJuceParam.ts    # Reactive APVTS subscription (useSyncExternalStore)
 │  ├─ public-web/                 # Web-demo static assets (WASM, worklet, sample.mp3)
 │  ├─ vite.config.ts              # Plugin build (embedded into the native binary)

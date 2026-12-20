@@ -3,7 +3,7 @@
 import React from 'react';
 import { Box, MenuItem, Select } from '@mui/material';
 import { HorizontalParameter } from './HorizontalParameter';
-import { useJuceComboBoxIndex, useJuceSliderValue } from '../hooks/useJuceParam';
+import { useJuceComboBoxIndex, useJuceSliderState, useJuceSliderValue } from '../hooks/useJuceParam';
 
 // SC 検出フィルタ 1 本ぶんの UI（スライダー + 数値入力 + slope ドロップダウン）。
 //  - HPF は最低域(10Hz)で OFF、LPF は最高域(24kHz)で OFF。端＝バイパス。
@@ -21,8 +21,9 @@ interface Props {
   kind: 'hpf' | 'lpf';
   freqParamId: string;
   slopeParamId: string;
-  /** 相手フィルタの現在カットオフ（相互制約用）。HPF なら LPF の Hz、LPF なら HPF の Hz。 */
-  otherHz: number;
+  /** 相手フィルタのカットオフのパラメータ ID（相互制約用）。HPF なら SC_LPF_HZ、LPF なら SC_HPF_HZ。
+   *  値は購読せず、確定する時点の値を読む（購読すると相手を動かすたびにこちらも再レンダする）。 */
+  otherFreqParamId: string;
 }
 
 // 数値入力欄と round-trip できるよう Hz をプレーン表記にする（'k' 表記は parseFloat と相性が悪い）。
@@ -33,18 +34,19 @@ const formatHzWithOff = (v: number, isOff: boolean): string => {
   return Number.isInteger(r) ? r.toString() : r.toFixed(1);
 };
 
-export const SidechainFilterControl: React.FC<Props> = ({ kind, freqParamId, slopeParamId, otherHz }) => {
+export const SidechainFilterControl: React.FC<Props> = ({ kind, freqParamId, slopeParamId, otherFreqParamId }) => {
   const isHpf = kind === 'hpf';
   const { value: freq } = useJuceSliderValue(freqParamId);
   const { index: slopeIdx, setIndex: setSlopeIdx } = useJuceComboBoxIndex(slopeParamId);
+  const otherState = useJuceSliderState(otherFreqParamId);
 
   const isOff = isHpf ? freq <= SC_HPF_OFF_HZ : freq >= SC_LPF_OFF_HZ;
 
   // HPF は相手(LPF)を超えない / LPF は相手(HPF)を下回らない。
   //  相手が OFF（HPF=10 / LPF=24000）のときは端値クランプになり実質無制約。
   const clampValue = isHpf
-    ? (v: number) => Math.min(v, otherHz)
-    : (v: number) => Math.max(v, otherHz);
+    ? (v: number) => Math.min(v, otherState?.getScaledValue() ?? v)
+    : (v: number) => Math.max(v, otherState?.getScaledValue() ?? v);
 
   const slopeSelect = (
     <Select
