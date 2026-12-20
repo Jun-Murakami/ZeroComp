@@ -62,13 +62,19 @@ export function useRemote(isWebMode: boolean) {
 
   // Remote ボタン: JmRemote Hub が動いていれば ON / OFF を切り替える。動いていなければ切り替えず、
   //  ハブが必要なことを伝えて入手先へ案内する（Download で OS のブラウザを開き、Remote を自動接続に
-  //  戻しておく。ハブを起動すればそのままつながる）
+  //  戻しておく。ハブを起動すればそのままつながる）。
+  //  接続待ち（Remote: Waiting）のときは、ハブの有無に関わらずその場で OFF にする
   const toggle = useCallback(async () => {
     const checked = (await juceBridge.callNative('remote_action', 'check_hub')) as
       | { hubRunning?: unknown }
       | null
       | undefined;
-    setInfo(toInfo(checked));
+    const now = toInfo(checked);
+    setInfo(now);
+    if (now.running && !now.connected) {
+      setInfo(toInfo(await juceBridge.callNative('remote_action', 'set', false)));
+      return;
+    }
     if (checked?.hubRunning !== true) {
       const choice = await showDialog({
         title: 'JmRemote Hub',

@@ -7,12 +7,13 @@ import type { RemoteInfo } from '../hooks/useRemote';
  * ヘッダーの Remote ボタン: 押すと ON/OFF。
  * - OFF（利用者が切った）: 枠だけ "Remote"
  * - Auto（ハブの起動待ち。ハブが動けば自動でつながる）: 枠だけ "Remote: Auto"
- * - Waiting（接続処理中）: secondary（amber）
+ * - Waiting（接続処理中）: OFF と同じ薄い枠 "Remote: Waiting"。押すとその場で OFF
  * - ON（接続済み）: 隣のクレジット（text.secondary）と同じ色を背景に
  */
 export function RemoteButton({ info, onToggle }: { info: RemoteInfo; onToggle: () => void }) {
   if (!info.available) return null;
-  const outlined = !info.running;
+  const waiting = info.running && !info.connected;
+  const outlined = !info.connected;
   const label = info.connected
     ? 'Remote: ON'
     : info.running
@@ -24,7 +25,7 @@ export function RemoteButton({ info, onToggle }: { info: RemoteInfo; onToggle: (
     <Button
       size='small'
       variant={outlined ? 'outlined' : 'contained'}
-      color={info.running && !info.connected ? 'secondary' : 'inherit'}
+      color='inherit'
       onClick={onToggle}
       title={`JmRemote: ${info.status}`}
       sx={{
@@ -36,8 +37,8 @@ export function RemoteButton({ info, onToggle }: { info: RemoteInfo; onToggle: (
         lineHeight: 1.4,
         ...(outlined
           ? {
-              color: info.enabled ? 'text.primary' : 'text.secondary',
-              borderColor: info.enabled ? 'text.secondary' : 'rgba(255,255,255,0.2)',
+              color: info.enabled && !waiting ? 'text.primary' : 'text.secondary',
+              borderColor: info.enabled && !waiting ? 'text.secondary' : 'rgba(255,255,255,0.2)',
             }
           : {}),
         ...(info.connected
