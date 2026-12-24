@@ -17,7 +17,13 @@
 #   注意: パッチ内容を更新した場合、旧版が当たったままだと自動 revert はされない
 #         （その時は JUCE submodule を手動で clean: `git -C JUCE checkout -- .` してから再 configure）。
 #
-# 適用パッチ（JUCE_PATCH_NAMES の順）:
+# JUCE の版ごとのパッチ:
+#   JUCE 8 用は patches/ 直下、JUCE 9 用は patches/juce-9/。どちらを使うかは JUCE/CMakeLists.txt の
+#   版番号で決まる（マスターの ../JuceMasterPatches も同じ分け方）。JUCE 9 では soname が不要
+#   （9.0.3 以降は本家が版付きの .so 名で開く）、utf8 に束ねていた LV2 の修正は juce-lv2-linux-scale に分けた。
+#   JUCE 9 だけの juce-lv2-linux-embedded-size: 埋め込み窓に付く固定サイズのヒントを外す（Ardour の LV2 で窓を広げられない）。
+#
+# 適用パッチ（JUCE 8 の JUCE_PATCH_NAMES の順）:
 #   1) juce-webview-linux-utf8.patch  : Linux WebView の非ASCII文字化け修正（＋LV2 HiDPI）
 #   2) juce-webview-linux-ldpath.patch: WebView 子プロセスの LD_LIBRARY_PATH サニタイズ。
 #      Ardour .run 等の自己完結バンドルが LD_LIBRARY_PATH を古い glib に向けるため、
@@ -41,20 +47,41 @@
 
 set(JUCE_DIR_NAME     "JUCE")
 set(JUCE_DIR          "${CMAKE_CURRENT_SOURCE_DIR}/${JUCE_DIR_NAME}")
-set(JUCE_PATCH_NAMES
-    "juce-webview-linux-utf8.patch"
-    "juce-webview-linux-ldpath.patch"
-    "juce-webview-linux-soname.patch"
-    "juce-webview-linux-childlog.patch"
-    "juce-webview-linux-focus.patch")
+
+file(STRINGS "${JUCE_DIR}/CMakeLists.txt" _juce_project REGEX "^project\\(JUCE VERSION [0-9]+")
+if(NOT _juce_project MATCHES "VERSION ([0-9]+)\\.([0-9.]+)")
+    message(FATAL_ERROR "juce patch: could not read the JUCE version from ${JUCE_DIR}/CMakeLists.txt")
+endif()
+set(JUCE_PATCH_JUCE_MAJOR "${CMAKE_MATCH_1}")
+
+if(JUCE_PATCH_JUCE_MAJOR GREATER_EQUAL 9)
+    set(JUCE_PATCH_SUBDIR "juce-9/")
+    set(JUCE_PATCH_NAMES
+        "juce-lv2-linux-scale.patch"
+        "juce-lv2-linux-embedded-size.patch"
+        "juce-webview-linux-utf8.patch"
+        "juce-webview-linux-ldpath.patch"
+        "juce-webview-linux-childlog.patch"
+        "juce-webview-linux-focus.patch")
+else()
+    set(JUCE_PATCH_SUBDIR "")
+    set(JUCE_PATCH_NAMES
+        "juce-webview-linux-utf8.patch"
+        "juce-webview-linux-ldpath.patch"
+        "juce-webview-linux-soname.patch"
+        "juce-webview-linux-childlog.patch"
+        "juce-webview-linux-focus.patch")
+endif()
+set(JUCE_PATCH_LOCAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/patches/${JUCE_PATCH_SUBDIR}")
+message(STATUS "juce patch: JUCE ${CMAKE_MATCH_1}.${CMAKE_MATCH_2} -> patches/${JUCE_PATCH_SUBDIR}")
 
 # 1) 大元(親 ../JuceMasterPatches)があればローカル patches/ へ上書き同期（host のみ。container では ../JuceMasterPatches
 #    が無いので skip、ローカル patches/ はリポジトリと一緒にマウントされている）。
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/patches")
+file(MAKE_DIRECTORY "${JUCE_PATCH_LOCAL_DIR}")
 foreach(_patch IN LISTS JUCE_PATCH_NAMES)
-    set(_master "${CMAKE_CURRENT_SOURCE_DIR}/../JuceMasterPatches/${_patch}")
+    set(_master "${CMAKE_CURRENT_SOURCE_DIR}/../JuceMasterPatches/${JUCE_PATCH_SUBDIR}${_patch}")
     if(EXISTS "${_master}")
-        configure_file("${_master}" "${CMAKE_CURRENT_SOURCE_DIR}/patches/${_patch}" COPYONLY)
+        configure_file("${_master}" "${JUCE_PATCH_LOCAL_DIR}${_patch}" COPYONLY)
         message(STATUS "juce patch: synced from master (${_patch})")
     endif()
 endforeach()
@@ -83,7 +110,7 @@ endforeach()
 function(_juce_apply_all _ok_var)
     set(_all_ok TRUE)
     foreach(_patch IN LISTS JUCE_PATCH_NAMES)
-        set(_local "${CMAKE_CURRENT_SOURCE_DIR}/patches/${_patch}")
+        set(_local "${JUCE_PATCH_LOCAL_DIR}${_patch}")
         execute_process(
             COMMAND "${GIT_EXECUTABLE}" apply --directory=${JUCE_DIR_NAME} -p1 --reverse --check "${_local}"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -116,7 +143,7 @@ if(IS_DIRECTORY "${JUCE_DIR}")
     # 事前チェック（パッチ欠落は即 FATAL）＋ パッチが触る JUCE ファイル集合を収集（リカバリ用）
     set(_touched_files "")
     foreach(_patch IN LISTS JUCE_PATCH_NAMES)
-        set(_local "${CMAKE_CURRENT_SOURCE_DIR}/patches/${_patch}")
+        set(_local "${JUCE_PATCH_LOCAL_DIR}${_patch}")
         if(NOT EXISTS "${_local}")
             message(FATAL_ERROR "juce patch: MISSING patch file ${_patch}")
         endif()

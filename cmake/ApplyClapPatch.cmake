@@ -36,19 +36,21 @@
 #   container/reference-clone では checkout を skip し、手動 clean 手順を添えて FATAL）。
 #
 # 単一ソース: 親 ../JuceMasterPatches にマスターがあれば、まずローカル patches/ へ上書き同期。
-# 使い方: add_subdirectory(clap-juce-extensions ...) の「前」で include すること。
+# JUCE 9 用は patches/juce-9/（ApplyJucePatch.cmake が決める JUCE_PATCH_SUBDIR）。JUCE 9 には 2026-07 以降の
+#   clap-juce-extensions が必要で、そちらはピアを等倍に固定する（#183 / #209）。上の 1) と両立しないので外す。
+# 使い方: ApplyJucePatch.cmake の「後」、add_subdirectory(clap-juce-extensions ...) の「前」で include すること。
 # ------------------------------------------------------------------------------
 
 set(CJE_DIR_NAME     "clap-juce-extensions")
 set(CJE_DIR          "${CMAKE_CURRENT_SOURCE_DIR}/${CJE_DIR_NAME}")
 set(CJE_PATCH_NAME   "clap-juce-extensions-windows-dpi.patch")
-set(CJE_PATCH_LOCAL  "${CMAKE_CURRENT_SOURCE_DIR}/patches/${CJE_PATCH_NAME}")
-set(CJE_PATCH_MASTER "${CMAKE_CURRENT_SOURCE_DIR}/../JuceMasterPatches/${CJE_PATCH_NAME}")
+set(CJE_PATCH_LOCAL  "${CMAKE_CURRENT_SOURCE_DIR}/patches/${JUCE_PATCH_SUBDIR}${CJE_PATCH_NAME}")
+set(CJE_PATCH_MASTER "${CMAKE_CURRENT_SOURCE_DIR}/../JuceMasterPatches/${JUCE_PATCH_SUBDIR}${CJE_PATCH_NAME}")
 
 # 1) 大元(親 ../JuceMasterPatches)があればローカル patches/ へ上書き同期（host のみ。container では
 #    ../JuceMasterPatches が無いので skip、ローカル patches/ はリポジトリと一緒にマウントされている）。
 if(EXISTS "${CJE_PATCH_MASTER}")
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/patches")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/patches/${JUCE_PATCH_SUBDIR}")
     configure_file("${CJE_PATCH_MASTER}" "${CJE_PATCH_LOCAL}" COPYONLY)
     message(STATUS "clap patch: synced from master (${CJE_PATCH_MASTER})")
 endif()

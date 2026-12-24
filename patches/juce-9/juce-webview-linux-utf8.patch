@@ -1,0 +1,26 @@
+diff --git a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+index 8f6fcb5..5a1797c 100644
+--- a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
++++ b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+@@ -633,8 +633,11 @@ private:
+         if (responder == nullptr)
+             return;
+ 
++        // JuceMasterPatches: same as upstream 17012c1abc and e230beb524 (not in 9.0.7). The size_t overload counts
++        // characters, not bytes, so non-ASCII text made it read past the end of the message; and text from the page
++        // was decoded as Latin-1 (invokeCallback). Drop this patch with the first release that contains both.
+         const auto object = JSON::fromString (String { CharPointer_UTF8 { buffer.getData() },
+-                                                       lengthsBuffer.getJsonLength() });
++                                                       CharPointer_UTF8 { buffer.getData() + lengthsBuffer.getJsonLength() } });
+ 
+         if (object.isVoid())
+             return;
+@@ -968,7 +971,7 @@ public:
+         auto& wk = *WebKitSymbols::getInstance();
+ 
+         auto s = wk.juce_jsc_value_to_string (wk.juce_webkit_javascript_result_get_js_value (r));
+-        CommandReceiver::sendCommand (outChannel, "invokeCallback", var (s));
++        CommandReceiver::sendCommand (outChannel, "invokeCallback", String { CharPointer_UTF8 { s } });
+         wk.juce_g_free (s);
+     }
+ 

@@ -1,0 +1,35 @@
+diff --git a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+index 4765929..fd29852 100644
+--- a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
++++ b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+@@ -210,6 +210,9 @@ public:
+     JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_widget_show_all, juce_gtk_widget_show_all,
+                                          (GtkWidget*), void)
+ 
++    JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_widget_grab_focus, juce_gtk_widget_grab_focus,
++                                         (GtkWidget*), void)
++
+     JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_plug_get_id, juce_gtk_plug_get_id,
+                                          (GtkPlug*), ::Window)
+ 
+@@ -402,6 +405,7 @@ private:
+                             makeSymbolBinding (juce_gtk_scrolled_window_new,              "gtk_scrolled_window_new"),
+                             makeSymbolBinding (juce_gtk_container_add,                    "gtk_container_add"),
+                             makeSymbolBinding (juce_gtk_widget_show_all,                  "gtk_widget_show_all"),
++                            makeSymbolBinding (juce_gtk_widget_grab_focus,                "gtk_widget_grab_focus"),
+                             makeSymbolBinding (juce_gtk_plug_get_id,                      "gtk_plug_get_id"),
+                             makeSymbolBinding (juce_gtk_main,                             "gtk_main"),
+                             makeSymbolBinding (juce_gtk_main_quit,                        "gtk_main_quit"),
+@@ -909,6 +913,12 @@ public:
+                                (GCallback) loadFailedCallback, this);
+ 
+         WebKitSymbols::getInstance()->juce_gtk_widget_show_all (plug);
++
++        // MixCompare patch: make the web view the plug's focus widget. The plug's window gets the X11 keyboard
++        // focus as soon as the editor opens, but GTK drops the keys while no widget inside has the focus, so
++        // until the first click neither the page nor the host (which the page forwards them to) saw any key.
++        WebKitSymbols::getInstance()->juce_gtk_widget_grab_focus (webviewWidget);
++
+         auto wID = (unsigned long) WebKitSymbols::getInstance()->juce_gtk_plug_get_id ((GtkPlug*) plug);
+ 
+         ssize_t ret;
