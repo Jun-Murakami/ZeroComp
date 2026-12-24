@@ -31,6 +31,9 @@
 #      あれば WebView 子プロセスの stdout/stderr をそのファイルへ dup2 する
 #      （プラグイン側の DiagnosticLog が設定）。dlopen 失敗も stderr へ出力する。
 #      注意: soname パッチが追加した行を文脈に含むため、この順序でのみ適用可能。
+#   5) juce-webview-linux-focus.patch: WebView にキーボードフォーカスを渡す。エディタを開くと X11 の
+#      フォーカスは子プロセスの窓へ移るのに、GTK の中ではどの部品にも渡らず、最初にクリックするまで
+#      キーが捨てられていた（DAW へ転送もされない）。
 #
 # 単一ソース: 親 ../patches にマスターがあれば、まずローカル patches/ へ上書き同期。
 # 使い方: add_subdirectory(JUCE) の「前」で include すること。
@@ -42,7 +45,8 @@ set(JUCE_PATCH_NAMES
     "juce-webview-linux-utf8.patch"
     "juce-webview-linux-ldpath.patch"
     "juce-webview-linux-soname.patch"
-    "juce-webview-linux-childlog.patch")
+    "juce-webview-linux-childlog.patch"
+    "juce-webview-linux-focus.patch")
 
 # 1) 大元(親 ../patches)があればローカル patches/ へ上書き同期（host のみ。container では ../patches
 #    が無いので skip、ローカル patches/ はリポジトリと一緒にマウントされている）。
