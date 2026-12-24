@@ -137,7 +137,7 @@ void MomentaryProcessor::MeanSquareBuffer::reset()
 {
     std::fill(buffer.begin(), buffer.end(), 0.0f);
     writeIndex = 0;
-    sum = 0.0f;
+    sum = 0.0;
     isFull = false;
 }
 
@@ -167,7 +167,7 @@ float MomentaryProcessor::MeanSquareBuffer::getMeanSquare() const
     if (count == 0)
         return 0.0f;
 
-    return sum / static_cast<float>(count);
+    return static_cast<float>(sum / static_cast<double>(count));
 }
 
 } // namespace zc::dsp

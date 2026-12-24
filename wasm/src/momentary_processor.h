@@ -63,12 +63,12 @@ private:
         {
             size = n > 0 ? static_cast<size_t>(n) : 0;
             buf.assign(size, 0.0f);
-            writeIdx = 0; sum = 0.0f; full = false;
+            writeIdx = 0; sum = 0.0; full = false;
         }
         void reset()
         {
             std::fill(buf.begin(), buf.end(), 0.0f);
-            writeIdx = 0; sum = 0.0f; full = false;
+            writeIdx = 0; sum = 0.0; full = false;
         }
         void pushSample(float weighted)
         {
@@ -85,13 +85,13 @@ private:
             if (! full && writeIdx == 0) return 0.0f;
             const size_t count = full ? size : writeIdx;
             if (count == 0) return 0.0f;
-            return sum / static_cast<float>(count);
+            return static_cast<float>(sum / static_cast<double>(count));
         }
     private:
         std::vector<float> buf;
         size_t writeIdx = 0;
         size_t size     = 0;
-        float  sum      = 0.0f;
+        double sum      = 0.0;  // 足し引きを続けるので double（float では誤差がたまる）
         bool   full     = false;
     };
 
