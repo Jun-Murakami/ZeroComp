@@ -5,6 +5,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
+#include "util/WebViewStartupMonitor.h"
 #include <optional>
 
 class ZeroCompAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -85,6 +86,9 @@ private:
         void webViewDestructed(juce::WebBrowserComponent*) override  { constructed.store(false, std::memory_order_release); }
         bool isConstructed() const { return constructed.load(std::memory_order_acquire); }
     } webViewLifetimeGuard;
+
+    // UI が出ないときに原因と対処を表示する。webView の破棄中にも getResource() から使うので手前に置く。
+    std::unique_ptr<wvdiag::WebViewStartupMonitor> startupMonitor;
 
     juce::WebBrowserComponent webView;
 

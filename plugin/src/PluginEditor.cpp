@@ -11,6 +11,7 @@
  #define ZEROCOMP_VERSION_STRING "0.0.0-dev"
 #endif
 #include "KeyEventForwarder.h"
+#include "util/DiagnosticLog.h"
 
 #include <unordered_map>
 #include <cmath>
@@ -396,7 +397,12 @@ ZeroCompAudioProcessorEditor::ZeroCompAudioProcessorEditor(ZeroCompAudioProcesso
     if (useLocalDevServer)
         webView.goToURL(LOCAL_DEV_SERVER_ADDRESS);
     else
+    {
+        startupMonitor = std::make_unique<wvdiag::WebViewStartupMonitor>(
+            *this, webView, ZEROCOMP_PRODUCT_NAME, ZEROCOMP_VERSION_STRING,
+            wvdiag::DiagnosticLog::getLogDirectory(), &wvdiag::DiagnosticLog::log);
         webView.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+    }
 
     // 一部ホスト（Pro Tools AAX, Cubase など）はコンストラクタ中の setSize を無視したり、
     //  独自保存サイズで最初の resized() を呼ぶため、次のメッセージループで復元サイズへ強制復帰させる。
@@ -556,6 +562,9 @@ ZeroCompAudioProcessorEditor::getResource(const juce::String& url) const
     juce::ignoreUnused(url);
     return std::nullopt;
    #else
+    if (startupMonitor != nullptr)
+        startupMonitor->pageRequested(url);
+
     #if __has_include(<WebViewFiles.h>)
     const auto cleaned = url.startsWith("/") ? url.substring(1) : url;
     const auto resourcePath = cleaned.isEmpty() ? juce::String("index.html") : cleaned;
@@ -581,6 +590,9 @@ void ZeroCompAudioProcessorEditor::handleSystemAction(const juce::Array<juce::va
         // 現状は "ready" を受けて状態を返すだけ。必要に応じて拡張。
         if (action == "ready")
         {
+            if (startupMonitor != nullptr)
+                startupMonitor->frontendReady();
+
             juce::DynamicObject::Ptr init{ new juce::DynamicObject{} };
             init->setProperty("pluginName", "ZeroComp");
             init->setProperty("version", ZEROCOMP_VERSION_STRING);
