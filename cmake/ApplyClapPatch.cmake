@@ -20,12 +20,17 @@
 #
 # 冪等性: `git apply --reverse --check`（成功＝適用済み）で判定し、未適用のときのみ apply。
 #
+# 改行: パッチと対象ファイルの改行は環境で変わる。パッチは .gitattributes（eol=crlf）で CRLF、
+#   親 ../patches から同期すると LF。対象は submodule の取り出し方しだいで、Windows の
+#   autocrlf=true なら CRLF、macOS / Linux なら LF。食い違うと git apply は context 不一致で
+#   失敗する（素のクローンの macOS / Linux で configure が止まっていた。2026-12-21 に Mac で確認）。
+#   そこで LF 版と CRLF 版のパッチをビルドフォルダに作り、対象に合う方を当てる。
+#   core.autocrlf=false を渡すので、対象の改行は適用後も変わらない。
+#
 # 自動リカバリ（forward 失敗時、ApplyJucePatch.cmake と同方針）:
-#   パッチが当たらない典型は「対象ファイルの改行が劣化した（例: Windows 同期で
-#   clap-juce-extensions 作業ツリー全体が CRLF 化。パッチは LF なので context 不一致で
-#   reverse も forward も当たらず FATAL）」または「旧版パッチが焼き込まれたまま」。
-#   forward が失敗したら、パッチが触るファイルだけを submodule の HEAD から pristine に
-#   戻して再適用する（2026-07-08 に ZeroComp で CRLF 化により再現・本リカバリで復旧確認）。
+#   パッチが当たらない典型は「旧版パッチが焼き込まれたまま」または「対象ファイルの中で
+#   改行が混ざっている」。forward が失敗したら、パッチが触るファイルだけを submodule の
+#   HEAD から pristine に戻して再適用する。
 #   ただし上記 (b) の通り submodule git checkout は container で破壊的になりうるため、
 #   `cat-file -e HEAD:<file>` で object DB が読める時のみ checkout する（読めない＝
 #   container/reference-clone では checkout を skip し、手動 clean 手順を添えて FATAL）。
@@ -48,28 +53,51 @@ if(EXISTS "${CJE_PATCH_MASTER}")
     message(STATUS "clap patch: synced from master (${CJE_PATCH_MASTER})")
 endif()
 
-# reverse-check で適用済みなら skip、未適用なら forward。forward 失敗で _ok_var=FALSE。
+# パッチの LF 版と CRLF 版を ${CJE_PATCH_EOL_DIR}/{LF,CRLF}/ に作る（中身は改行以外同じ）。
+set(CJE_PATCH_EOL_DIR "${CMAKE_CURRENT_BINARY_DIR}/clap-patch")
+function(_clap_write_eol_variants)
+    file(READ "${CJE_PATCH_LOCAL}" _text)
+    string(REPLACE "\r\n" "\n" _text "${_text}")
+    # file(WRITE) は Windows で改行を変えるので、改行を指定できる file(CONFIGURE) で書く。
+    # パッチの中の @...@ が変数として置き換わらないよう、@ を一度変数にして元に戻させる。
+    string(REPLACE "@" "@CJE_AT@" _text "${_text}")
+    set(CJE_AT "@")
+    foreach(_eol IN ITEMS LF CRLF)
+        file(CONFIGURE OUTPUT "${CJE_PATCH_EOL_DIR}/${_eol}/${CJE_PATCH_NAME}"
+            CONTENT "${_text}" @ONLY NEWLINE_STYLE ${_eol})
+    endforeach()
+endfunction()
+
+# reverse-check で適用済みなら skip、未適用なら forward。どちらも LF 版と CRLF 版を順に試す
+# （対象の改行と合う方だけが通る）。forward 失敗で _ok_var=FALSE。
 function(_clap_apply _ok_var)
-    execute_process(
-        COMMAND "${GIT_EXECUTABLE}" apply --directory=${CJE_DIR_NAME} -p1 --reverse --check "${CJE_PATCH_LOCAL}"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        RESULT_VARIABLE _rev ERROR_QUIET OUTPUT_QUIET)
-    if(_rev EQUAL 0)
-        message(STATUS "clap patch: already applied ${CJE_PATCH_NAME}")
-        set(${_ok_var} TRUE PARENT_SCOPE)
-        return()
-    endif()
-    execute_process(
-        COMMAND "${GIT_EXECUTABLE}" apply --directory=${CJE_DIR_NAME} -p1 "${CJE_PATCH_LOCAL}"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        RESULT_VARIABLE _app ERROR_VARIABLE _err)
-    if(_app EQUAL 0)
-        message(STATUS "clap patch: applied ${CJE_PATCH_NAME}")
-        set(${_ok_var} TRUE PARENT_SCOPE)
-    else()
-        message(STATUS "clap patch: could not apply ${CJE_PATCH_NAME}\n${_err}")
-        set(${_ok_var} FALSE PARENT_SCOPE)
-    endif()
+    set(_git_apply "${GIT_EXECUTABLE}" -c core.autocrlf=false apply --directory=${CJE_DIR_NAME} -p1)
+    foreach(_eol IN ITEMS LF CRLF)
+        execute_process(
+            COMMAND ${_git_apply} --reverse --check "${CJE_PATCH_EOL_DIR}/${_eol}/${CJE_PATCH_NAME}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            RESULT_VARIABLE _rev ERROR_QUIET OUTPUT_QUIET)
+        if(_rev EQUAL 0)
+            message(STATUS "clap patch: already applied ${CJE_PATCH_NAME} (${_eol})")
+            set(${_ok_var} TRUE PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    set(_errors "")
+    foreach(_eol IN ITEMS LF CRLF)
+        execute_process(
+            COMMAND ${_git_apply} "${CJE_PATCH_EOL_DIR}/${_eol}/${CJE_PATCH_NAME}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            RESULT_VARIABLE _app ERROR_VARIABLE _err)
+        if(_app EQUAL 0)
+            message(STATUS "clap patch: applied ${CJE_PATCH_NAME} (${_eol})")
+            set(${_ok_var} TRUE PARENT_SCOPE)
+            return()
+        endif()
+        string(APPEND _errors "[${_eol}]\n${_err}")
+    endforeach()
+    message(STATUS "clap patch: could not apply ${CJE_PATCH_NAME}\n${_errors}")
+    set(${_ok_var} FALSE PARENT_SCOPE)
 endfunction()
 
 # 2) 外側リポジトリの git で submodule 配下へ apply（冪等 + forward 失敗時は自動リカバリ）
@@ -92,6 +120,7 @@ if(EXISTS "${CJE_PATCH_LOCAL}" AND IS_DIRECTORY "${CJE_DIR}")
     list(REMOVE_DUPLICATES _touched_files)
 
     # 第1パス（高速路）: そのまま適用を試みる
+    _clap_write_eol_variants()
     _clap_apply(_pass_ok)
 
     # 第2パス（リカバリ）: 触るファイルを pristine に戻して再適用（object DB が読める時のみ）
@@ -128,7 +157,7 @@ if(EXISTS "${CJE_PATCH_LOCAL}" AND IS_DIRECTORY "${CJE_DIR}")
         message(FATAL_ERROR
             "clap patch: FAILED to apply ${CJE_PATCH_NAME} even after recovery — refusing to "
             "build without it.\n"
-            "  1) パッチと対象ファイルの改行を確認（パッチは LF。対象が CRLF 化していないか）\n"
+            "  1) 上の [LF] / [CRLF] の git のエラーを確認（対象の改行が混ざっていないか、旧版のパッチが当たっていないか）\n"
             "  2) submodule 作業ツリーを手動 clean して再 configure: `git -C clap-juce-extensions checkout -- .`")
     endif()
 endif()
