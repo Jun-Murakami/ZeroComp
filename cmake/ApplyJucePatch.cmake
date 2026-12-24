@@ -35,7 +35,7 @@
 #      フォーカスは子プロセスの窓へ移るのに、GTK の中ではどの部品にも渡らず、最初にクリックするまで
 #      キーが捨てられていた（DAW へ転送もされない）。
 #
-# 単一ソース: 親 ../patches にマスターがあれば、まずローカル patches/ へ上書き同期。
+# 単一ソース: 親 ../JuceMasterPatches にマスターがあれば、まずローカル patches/ へ上書き同期。
 # 使い方: add_subdirectory(JUCE) の「前」で include すること。
 # ------------------------------------------------------------------------------
 
@@ -48,11 +48,11 @@ set(JUCE_PATCH_NAMES
     "juce-webview-linux-childlog.patch"
     "juce-webview-linux-focus.patch")
 
-# 1) 大元(親 ../patches)があればローカル patches/ へ上書き同期（host のみ。container では ../patches
+# 1) 大元(親 ../JuceMasterPatches)があればローカル patches/ へ上書き同期（host のみ。container では ../JuceMasterPatches
 #    が無いので skip、ローカル patches/ はリポジトリと一緒にマウントされている）。
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/patches")
 foreach(_patch IN LISTS JUCE_PATCH_NAMES)
-    set(_master "${CMAKE_CURRENT_SOURCE_DIR}/../patches/${_patch}")
+    set(_master "${CMAKE_CURRENT_SOURCE_DIR}/../JuceMasterPatches/${_patch}")
     if(EXISTS "${_master}")
         configure_file("${_master}" "${CMAKE_CURRENT_SOURCE_DIR}/patches/${_patch}" COPYONLY)
         message(STATUS "juce patch: synced from master (${_patch})")

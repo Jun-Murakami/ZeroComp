@@ -21,7 +21,7 @@
 # 冪等性: `git apply --reverse --check`（成功＝適用済み）で判定し、未適用のときのみ apply。
 #
 # 改行: パッチと対象ファイルの改行は環境で変わる。パッチは .gitattributes（eol=crlf）で CRLF、
-#   親 ../patches から同期すると LF。対象は submodule の取り出し方しだいで、Windows の
+#   親 ../JuceMasterPatches から同期すると LF。対象は submodule の取り出し方しだいで、Windows の
 #   autocrlf=true なら CRLF、macOS / Linux なら LF。食い違うと git apply は context 不一致で
 #   失敗する（素のクローンの macOS / Linux で configure が止まっていた。2026-12-21 に Mac で確認）。
 #   そこで LF 版と CRLF 版のパッチをビルドフォルダに作り、対象に合う方を当てる。
@@ -35,7 +35,7 @@
 #   `cat-file -e HEAD:<file>` で object DB が読める時のみ checkout する（読めない＝
 #   container/reference-clone では checkout を skip し、手動 clean 手順を添えて FATAL）。
 #
-# 単一ソース: 親 ../patches にマスターがあれば、まずローカル patches/ へ上書き同期。
+# 単一ソース: 親 ../JuceMasterPatches にマスターがあれば、まずローカル patches/ へ上書き同期。
 # 使い方: add_subdirectory(clap-juce-extensions ...) の「前」で include すること。
 # ------------------------------------------------------------------------------
 
@@ -43,10 +43,10 @@ set(CJE_DIR_NAME     "clap-juce-extensions")
 set(CJE_DIR          "${CMAKE_CURRENT_SOURCE_DIR}/${CJE_DIR_NAME}")
 set(CJE_PATCH_NAME   "clap-juce-extensions-windows-dpi.patch")
 set(CJE_PATCH_LOCAL  "${CMAKE_CURRENT_SOURCE_DIR}/patches/${CJE_PATCH_NAME}")
-set(CJE_PATCH_MASTER "${CMAKE_CURRENT_SOURCE_DIR}/../patches/${CJE_PATCH_NAME}")
+set(CJE_PATCH_MASTER "${CMAKE_CURRENT_SOURCE_DIR}/../JuceMasterPatches/${CJE_PATCH_NAME}")
 
-# 1) 大元(親 ../patches)があればローカル patches/ へ上書き同期（host のみ。container では
-#    ../patches が無いので skip、ローカル patches/ はリポジトリと一緒にマウントされている）。
+# 1) 大元(親 ../JuceMasterPatches)があればローカル patches/ へ上書き同期（host のみ。container では
+#    ../JuceMasterPatches が無いので skip、ローカル patches/ はリポジトリと一緒にマウントされている）。
 if(EXISTS "${CJE_PATCH_MASTER}")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/patches")
     configure_file("${CJE_PATCH_MASTER}" "${CJE_PATCH_LOCAL}" COPYONLY)
