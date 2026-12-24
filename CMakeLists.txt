@@ -100,6 +100,15 @@ endif()
 # プラグイン定義は plugin/CMakeLists.txt に分離
 add_subdirectory(plugin)
 
+# ユニットテスト（tests/CMakeLists.txt）。Catch2 を GitHub から取得するので、オフラインでは OFF にする
+option(ZEROCOMP_UNIT_TESTS "Build the unit tests (fetches Catch2)" ON)
+# 各プラグイン形式のビルド前にテストを通す。急いで繰り返すときは OFF にできる
+option(ZEROCOMP_TEST_GATE "Run the unit tests before building the plugin formats" ON)
+if(ZEROCOMP_UNIT_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
 # カスタムターゲット: WebUIのビルド
 add_custom_target(webui_build
     COMMAND npm run build

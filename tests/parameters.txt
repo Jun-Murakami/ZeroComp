@@ -1,0 +1,15 @@
+THRESHOLD | Threshold | dB | default 0 | 0..1: -80 -60 -40 -20 0 | automatable
+SIDECHAIN | Sidechain |  | default 0 | 0..1: 0 0 1 1 1 | automatable
+SC_HPF_HZ | SC HPF | Hz | default 10 | 0..1: 10 69.99 489.9 3429 2.4e+04 | automatable
+SC_HPF_SLOPE | SC HPF Slope |  | default 1 | 0..1: 0 1 2 2 3 | automatable | 6, 12, 18, 24
+SC_LPF_HZ | SC LPF | Hz | default 2.4e+04 | 0..1: 10 69.99 489.9 3429 2.4e+04 | automatable
+SC_LPF_SLOPE | SC LPF Slope |  | default 1 | 0..1: 0 1 2 2 3 | automatable | 6, 12, 18, 24
+RATIO | Ratio | :1 | default 1 | 0..1: 1 3.162 10 31.62 100 | automatable
+KNEE_DB | Knee | dB | default 6 | 0..1: 0 6 12 18 24 | automatable
+ATTACK_MS | Attack | ms | default 10 | 0..1: 0.1 0.8409 7.071 59.46 500 | automatable
+RELEASE_MS | Release | ms | default 100 | 0..1: 0.1 1.189 14.14 168.2 2000 | automatable
+OUTPUT_GAIN | Output Gain | dB | default 0 | 0..1: -24 -12 0 12 24 | automatable
+AUTO_MAKEUP | Auto Makeup |  | default 0 | 0..1: 0 0 1 1 1 | automatable
+MODE | Mode |  | default 0 | 0..1: 0 1 2 2 3 | automatable | VCA, Opto, FET, Vari-Mu
+METERING_MODE | Metering Mode |  | default 0 | 0..1: 0 0 1 2 2 | automatable | Peak, RMS, Momentary
+DISPLAY_MODE | Display Mode |  | default 0 | 0..1: 0 0 0 1 1 | automatable | Metering, Waveform

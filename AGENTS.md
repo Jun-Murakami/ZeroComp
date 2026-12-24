@@ -41,6 +41,17 @@
 - WebUI dev: `cd webui && npm install && npm run dev`
 - 型チェックのみ: `cd webui && npx tsc --noEmit`
 
+## テスト
+
+- `tests/` のユニットテスト（Catch2）は、VST3 などの各形式をビルドする前に自動で走り、失敗するとビルドが止まる。コードもテストも変わっていなければ飛ばすので、普段の待ち時間は増えない
+- テストだけ: `cmake --build build --config Debug --target ZeroComp-tests` → `ctest --test-dir build -C Debug --output-on-failure`
+- `tests/support/` は 6 製品で同じ内容（どの製品でも成り立つべきこと: パラメータ、状態の保存、バス構成、ブロック長）。直すときは全製品に写す。製品ごとの違いは `tests/ProductConfig.h` に書く
+- `tests/test_compressor.cpp`（静的カーブ、時定数、サイドチェイン）、`test_meters.cpp`（LKFS）、`test_web_demo.cpp`
+- パラメータの ID・範囲・既定値は `tests/parameters.txt` と照合する（変わると利用者のセッションが壊れる）。意図した変更なら、環境変数 `UPDATE_PARAMETER_SNAPSHOT=1` を付けてテストを 1 回実行し、差分をコミットする
+- DSP を変えたら `wasm/src/` の Web デモ用の移植も同じに直す（テストが両者を比べる）
+- 急いで繰り返すときは `-DZEROCOMP_TEST_GATE=OFF`、GitHub に出られない環境では `-DZEROCOMP_UNIT_TESTS=OFF`
+- 実際の DAW での確認（画面、保存、キー入力など）は、リポジトリの親フォルダの `docs/daw-smoke-test/README.md` の手順で行う
+
 ## よく使う拡張ポイント
 
 - 新規 APVTS パラメータ追加: `ParameterIDs.h` に ID 追加 → `createParameterLayout()` で登録 → `PluginEditor` に Web*Relay / Attachment 追加 → `.withOptionsFrom()` に追加 → WebUI 側 hook で購読

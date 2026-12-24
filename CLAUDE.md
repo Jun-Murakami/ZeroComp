@@ -117,6 +117,7 @@ lookahead も oversampling も**使わない**。
 
 ### ビルド
 
+- テスト: 各形式のビルド前にユニットテスト（`tests/`）が自動で走る。書き方と DAW での確認手順は [AGENTS.md](./AGENTS.md) の「テスト」を参照
 - Dev: WebView は `http://127.0.0.1:5173`（Vite dev server）
 - Prod: `webui build` を zip 化 → `juce_add_binary_data` で埋め込み
 - AAX SDK は `aax-sdk/` 配下に配置された場合のみ自動的に有効化
