@@ -25,6 +25,12 @@ project(ZeroComp VERSION ${PROJECT_VERSION})
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Apple Silicon の clang は a + b * c を 1 回の丸めで計算する（FMA）。ほかの OS・CPU と同じ計算にそろえる。まとめたままだと:
+#  - JUCE のパラメータは「開始値 + 刻み * 段数」で値を作るので、0 dB が 0.0000004 dB になる
+if(NOT MSVC)
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # JUCEをサブモジュールから追加
 # フォルダ同期（Syncthing）で届かない JUCE のファイル（extras/Build など）を submodule の git から戻す
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/RestoreJuceFiles.cmake)
