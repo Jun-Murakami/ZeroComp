@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Jun Murakami
 #include "DiagnosticLog.h"
+#include "DlError.h"
 
 #include <cstdlib>
 #include <memory>
@@ -62,9 +63,9 @@ bool probeLibrary(const char* name)
         return true;
     }
 
-    const char* error = ::dlerror();
+    const auto error = takeDlError();
     DiagnosticLog::log(juce::String("dlopen FAIL  ") + name
-                       + "  (" + (error != nullptr ? error : "no dlerror") + ")");
+                       + "  (" + error + ")");
     return false;
 }
 

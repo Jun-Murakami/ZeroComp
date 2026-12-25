@@ -40,7 +40,7 @@ export const GlobalDialog: React.FC = () => {
   const validateNow = (value: string): string | null => {
     // 必須チェック
     if (options.input?.required && value.trim().length === 0) {
-      return '入力は必須です';
+      return 'This field is required.';
     }
     // カスタムバリデーション
     if (options.input?.validate) {
@@ -48,7 +48,7 @@ export const GlobalDialog: React.FC = () => {
         return options.input.validate(value);
       } catch {
         // バリデータ内例外はアプリの中央ハンドラ（Sentry等）に委譲、ここではユーザー向け一般メッセージ
-        return '無効な入力です';
+        return 'Invalid input.';
       }
     }
     return null;

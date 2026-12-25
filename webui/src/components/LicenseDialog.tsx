@@ -193,7 +193,7 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
                 <TableRow>
                   <TableCell colSpan={4}>
                     <Typography variant='body2' color='text.secondary' sx={{ fontSize: '0.78rem' }}>
-                      ライセンス情報は未生成です。ビルド時に自動生成されます。
+                      No license information yet. It is generated when the plugin is built.
                     </Typography>
                   </TableCell>
                 </TableRow>
