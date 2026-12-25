@@ -267,6 +267,40 @@ begin
   end;
 end;
 
+// kernel32 call used by ClearAttributesTree
+function SetFileAttributes(lpFileName: String; dwFileAttributes: Cardinal): Bool;
+  external 'SetFileAttributesW@kernel32.dll stdcall';
+
+// Clears the read-only / hidden / system attributes of Path and everything below it. An AAX
+// bundle folder can be read-only (its icon comes from a desktop.ini); DelTree then empties it
+// but cannot remove the folder itself, which looked like "in use by Pro Tools".
+// Does not follow reparse points: they lead out of the bundle. Same as Synth-80 / Synth81Z.
+procedure ClearAttributesTree(Path: String);
+var
+  FindRec: TFindRec;
+  Child: String;
+begin
+  SetFileAttributes(Path, FILE_ATTRIBUTE_NORMAL);
+  if FindFirst(Path + '\*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          Child := Path + '\' + FindRec.Name;
+          if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+             ((FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) = 0) then
+            ClearAttributesTree(Child)
+          else
+            SetFileAttributes(Child, FILE_ATTRIBUTE_NORMAL);
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   TestFile: String;
@@ -342,6 +376,7 @@ begin
     if DirExists(TargetPath + '\ZeroComp.aaxplugin') then
     begin
       Log('Removing existing AAX bundle to avoid nested installation');
+      ClearAttributesTree(TargetPath + '\ZeroComp.aaxplugin');
       if not DelTree(TargetPath + '\ZeroComp.aaxplugin', True, True, True) then
       begin
         Log('Failed to remove existing AAX bundle (possibly in use)');
