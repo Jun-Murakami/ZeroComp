@@ -488,7 +488,8 @@ function App() {
             </Box>
             <Typography
               variant='caption'
-              color='text.secondary'
+              // クレジットは本文と同じ明るさ (灰色ではヘッダーの地の色に沈む)
+              color='textPrimary'
               onClick={openLicenseDialog}
               sx={{ cursor: 'pointer' }}
               title='Licenses'
@@ -1209,14 +1210,14 @@ function App() {
           <>
           <Typography
             variant='caption'
-            color='text.secondary'
+            color='textSecondary'
             sx={{ mt: isMobile ? 0 : 1, textAlign: 'center', maxWidth: 720, lineHeight: 1.8, px: 2 }}
           >
             ZeroComp — zero-latency broadcast-oriented compressor.
           </Typography>
           <Typography
             variant='caption'
-            color='text.secondary'
+            color='textSecondary'
             sx={{ mt: isMobile ? -1 : 0, textAlign: 'center', maxWidth: 720, lineHeight: 1, px: 2 }}
           >
             ゼロレイテンシーのコンプレッサーです。
