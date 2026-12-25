@@ -369,21 +369,41 @@ if ($BuildAAX) {
         
         # Sign AAX plugin
         Write-Step "Signing AAX plugin with PACE Eden tools..."
-        $WrapToolPath = "C:\Program Files (x86)\PACEAntiPiracy\Eden\Fusion\Versions\5\wraptool.exe"
+        # PACE Code Signing for AAX SDK v6 (2026-09, successor of Eden Tools v5.10) lives in
+        # Versions\6\bin under "Program Files"; fall back to v5. A WCGUID issued with v5 can be
+        # used with the v6 wraptool (not the other way round). WRAPTOOL_PATH overrides.
+        # Same order as the build_windows.ps1 of Synth-80 / Synth81Z.
+        $WrapToolCandidates = @()
+        if ($env:WRAPTOOL_PATH) { $WrapToolCandidates += $env:WRAPTOOL_PATH }
+        $WrapToolCandidates += @(
+            "C:\Program Files\PACEAntiPiracy\Eden\Fusion\Versions\6\bin\wraptool.exe",
+            "C:\Program Files (x86)\PACEAntiPiracy\Eden\Fusion\Versions\6\bin\wraptool.exe",
+            "C:\Program Files\PACEAntiPiracy\Eden\Fusion\Versions\6\wraptool.exe",
+            "C:\Program Files (x86)\PACEAntiPiracy\Eden\Fusion\Versions\5\wraptool.exe",
+            "C:\Program Files\PACEAntiPiracy\Eden\Fusion\Versions\5\wraptool.exe"
+        )
+        $WrapToolPath = $WrapToolCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 
-        if (-not (Test-Path $WrapToolPath)) {
-            Write-Host "Warning: PACE Eden wraptool not found. AAX plugin will remain unsigned." -ForegroundColor Yellow
-            Write-Host "Expected path: $WrapToolPath" -ForegroundColor Yellow
+        if (-not $WrapToolPath) {
+            Write-Host "Warning: PACE wraptool not found (looked for v6, then v5). AAX plugin will remain unsigned." -ForegroundColor Yellow
+            $WrapToolCandidates | ForEach-Object { Write-Host "  $_" -ForegroundColor Gray }
             $AAXSigningStatus = "wraptool_missing"
         } else {
+            Write-Host "wraptool: $WrapToolPath" -ForegroundColor Gray
             $PaceVars = @("PACE_USERNAME", "PACE_PASSWORD", "PACE_ORGANIZATION")
             $MissingVars = @($PaceVars | Where-Object { -not (Get-Item "env:$_" -ErrorAction SilentlyContinue) })
             if ($MissingVars.Count -gt 0) {
                 Write-Warning "Missing PACE env vars: $($MissingVars -join ', ')"
                 $AAXSigningStatus = "credentials_missing"
             } else {
-                # --signtool path requires PACE_FUSION_HOME (= wraptool.exe directory).
-                $env:PACE_FUSION_HOME = Split-Path $WrapToolPath -Parent
+                # --signtool path requires PACE_FUSION_HOME (= the Versions\N directory; v6 has
+                # wraptool.exe in its bin folder). A value that is already set wins (v6's installer
+                # sets it for the whole machine).
+                if (-not $env:PACE_FUSION_HOME) {
+                    $FusionHome = Split-Path $WrapToolPath -Parent
+                    if ((Split-Path $FusionHome -Leaf) -ieq "bin") { $FusionHome = Split-Path $FusionHome -Parent }
+                    $env:PACE_FUSION_HOME = $FusionHome
+                }
 
                 # Authenticode-sign with the Azure KV certificate via azuresigntool.
                 # Code-signing keys are non-exportable (CA/B 2023-06), so there is no
@@ -453,6 +473,18 @@ if ($BuildAAX) {
     } else {
         Write-Error "AAX build output not found at: $SourceAAX"
         exit 1
+    }
+
+    # Pro Tools rejects an AAX without the PACE signature, so stop before the ZIP / installer are
+    # made. ALLOW_UNSIGNED_AAX=1 lets an intentional unsigned dev build through (same as
+    # build_macos.zsh).
+    if (-not $AAXSignedSuccessfully) {
+        if ($env:ALLOW_UNSIGNED_AAX -eq "1") {
+            Write-Host "Continuing with an unsigned AAX ($AAXSigningStatus, ALLOW_UNSIGNED_AAX=1)" -ForegroundColor Yellow
+        } else {
+            Write-Error "The AAX plugin is not PACE-signed ($AAXSigningStatus, see the messages above); Pro Tools would reject it. No ZIP / installer was made. Set ALLOW_UNSIGNED_AAX=1 for an intentional unsigned dev build."
+            exit 1
+        }
     }
 }
 
@@ -622,7 +654,8 @@ if ($CodeSigningStatus -eq "signed") {
 Write-Host ""
 if ($BuildAAX) {
     $AAXSigningStatusSummary = switch ($AAXSigningStatus) {
-        "signed" { "PACE-signed build" }
+        "signed_kv" { "PACE-signed build" }
+        "signed_devcert" { "PACE-signed with the developer certificate" }
         "certificate_missing" { "certificate missing" }
         "credentials_missing" { "missing signing credentials" }
         "signing_failed" { "signing command failed" }

@@ -453,7 +453,11 @@ if [[ ${BUILD_AAX} -eq 1 ]]; then
     if [[ -n "${WRAPTOOL_PATH:-}" ]]; then
         WRAPTOOL_PATH_CANDIDATES+=("${WRAPTOOL_PATH}")
     fi
+    # PACE Code Signing for AAX SDK v6 (2026-09、Versions/6/bin/) を先に探し、無ければ v5.10。
+    # v5 の WCGUID は v6 の wraptool でも使える (build_windows.ps1 と同じ)。
     WRAPTOOL_PATH_CANDIDATES+=(
+        "/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/bin/wraptool"
+        "/Applications/PACE Anti-Piracy/Eden/Fusion/Versions/6/bin/wraptool"
         "/Applications/PACEAntiPiracy/Eden/Fusion/Versions/5/bin/wraptool"
         "/Applications/PACE Anti-Piracy/Eden/Fusion/Versions/5/bin/wraptool"
         "/Applications/PACEAntiPiracy/Eden/Fusion/Versions/5/wraptool"
