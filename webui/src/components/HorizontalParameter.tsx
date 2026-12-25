@@ -84,7 +84,7 @@ export const HorizontalParameter: React.FC<HorizontalParameterProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [inputText, setInputText] = useState('');
 
-  // log スキュー時でも frontend-mirror は線形解釈で scaled 値を送る仕様のため、
+  // log スキュー時でも @juce-framework/webview は線形解釈で scaled 値を送る仕様のため、
   //  log 正規化値ではなく scaled 値 → 線形正規化 の経路で渡す必要がある。
   //  clampValue があれば確定直前に通す（相互制約: SC HPF ≤ SC LPF など）。
   const applyValue = (v: number) => setScaled(clampValue ? clampValue(v) : v, min, max);

@@ -32,21 +32,9 @@ export interface WaveformUpdateData {
   grDb?: number[];
 }
 
-// JUCE Backend 型定義
-declare class Backend {
-  addEventListener(eventId: string, fn: (args: unknown) => unknown): [string, number];
-  removeEventListener(param: [string, number]): void;
-  emitEvent(eventId: string, object: unknown): void;
-  emitByBackend(eventId: string, object: unknown): void;
-}
-
 declare global {
   interface Window {
-    __JUCE__?: {
-      backend: Backend;
-      initialisationData: Record<string, unknown>;
-      postMessage: () => void;
-    };
+    // window.__JUCE__ の型は @juce-framework/webview が宣言する
     getNativeFunction?: (name: string) => (...args: unknown[]) => Promise<unknown>;
     getSliderState?: (name: string) => unknown;
     getToggleState?: (name: string) => unknown;

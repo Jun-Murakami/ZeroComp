@@ -166,7 +166,7 @@ export const ParameterFader: React.FC<ParameterFaderProps> = ({
   const [inputText, setInputText] = useState<string>('');
   const [isDragging, setIsDragging] = useState(false);
 
-  // log スキュー時でも frontend-mirror は線形解釈で scaled 値を送る仕様。
+  // log スキュー時でも @juce-framework/webview は線形解釈で scaled 値を送る仕様。
   //  そのため setNormalised(log正規化値) では JUCE 側の値がズレる。
   //  setScaled(true_value, min, max) は線形正規化して送るので、log/linear どちらでも正しく往復する。
   const applyValue = (v: number) => {

@@ -50,10 +50,10 @@ Giannoulis/Massberg/Reiss 2012 に準拠:
 
 ### UI/UX 原則
 
-- ダークテーマ前提。MUI v7、`@fontsource/jost` をデフォルトフォントに使用
+- ダークテーマ前提。MUI v9、`@fontsource/jost` をデフォルトフォントに使用
 - メーターは HiDPI 対応 canvas で描画
 - 縦フェーダーは `ParameterFader` に一本化（linear / log skew 両対応）
-  - frontend-mirror は lambda 形式 skew を認識できないので、log 変換は UI 側で `valueToNorm` / `normToValue` を使って行う
+  - @juce-framework/webview は lambda 形式 skew を認識できないので、log 変換は UI 側で `valueToNorm` / `normToValue` を使って行う
 - 横スライダーは `HorizontalParameter` を使用。Knee/Attack/Release の配置に最適
 - 数値入力欄は `block-host-shortcuts` クラスでキーイベントの DAW 転送を抑制
 - 既定値: Threshold 0 / Ratio 4:1 / Knee 6 dB / Attack 10 ms / Release 100 ms / Output 0 dB

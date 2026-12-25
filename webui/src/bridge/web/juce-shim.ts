@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Jun Murakami
 /**
- * juce-framework-frontend-mirror の Web 互換 shim（ZeroComp 版）。
+ * @juce-framework/webview の Web 互換 shim（ZeroComp 版）。
  * Vite エイリアスで本家モジュールの代わりにこれが解決される。
  *
  * ZeroComp の APVTS パラメータ
@@ -107,7 +107,7 @@ function registerDefaults(): void
 
 registerDefaults();
 
-// ---------- juce-framework-frontend-mirror 互換 API ----------
+// ---------- @juce-framework/webview 互換 API ----------
 
 export function getSliderState(id: string): WebSliderState | null
 {

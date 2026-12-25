@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Jun Murakami
 /**
- * juce-framework-frontend-mirror の SliderState / ToggleState / ComboBoxState の
+ * @juce-framework/webview の SliderState / ToggleState / ComboBoxState の
  * Web 互換実装。JUCE WebView が無い環境でも同じインターフェースで動作する。
  */
 
 type ListenerFn = (payload?: unknown) => void;
 
-// juce-framework-frontend-mirror の ListenerList と API 互換にしておく。
+// @juce-framework/webview の ListenerList と API 互換にしておく。
 //  本家は addListener / removeListener / callListeners(payload) を持つため、
 //  useJuceParam 側が DAW・Web どちらでも同じ呼び方（callListeners）で済む。
 //  callListeners を欠くと Web 経路で set のたびに TypeError が出てドラッグが死ぬ。
