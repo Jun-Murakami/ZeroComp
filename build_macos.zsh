@@ -114,6 +114,23 @@ fi
 
 echo_header "ZeroComp ${VERSION} Build Script (macOS zsh)"
 
+# Xcode 27 cannot target anything older than macOS 12, and the release supports 10.15: use Xcode 16.4
+# for this process only (xcode-select stays as it is). Set DEVELOPER_DIR to use another one.
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_16.4.app/Contents/Developer}"
+if [[ ! -d "${DEVELOPER_DIR}" ]]; then
+    echo_error "Xcode not found: ${DEVELOPER_DIR}. Install Xcode 16.4 or set DEVELOPER_DIR."
+    exit 1
+fi
+echo_step "Using developer tools: ${DEVELOPER_DIR}"
+xcodebuild -version
+MACOS_SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+SDK_MIN_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :SupportedTargets:macosx:MinimumDeploymentTarget' "${MACOS_SDK_PATH}/SDKSettings.plist")"
+autoload -Uz is-at-least
+if ! is-at-least "${SDK_MIN_MACOS}" 10.15; then
+    echo_error "The selected SDK needs macOS ${SDK_MIN_MACOS} or later, and the release supports 10.15. Use Xcode 16.4."
+    exit 1
+fi
+
 # ディレクトリ設定
 WEBUI_DIR="${ROOT_DIR}/webui"
 BUILD_DIR="${ROOT_DIR}/build"
@@ -249,7 +266,9 @@ fi
 
 # CMake configuration (Universal Binary)
 echo_step "CMake configuration (${CONFIGURATION}, Universal Binary)..."
-cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
+# Do not reuse the compiler and SDK of another Xcode. JUCE's helper tool keeps a cache of its own.
+rm -rf "${BUILD_DIR}/JUCE/tools"
+cmake --fresh -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
     -G Xcode \
     -DCMAKE_BUILD_TYPE="${CONFIGURATION}" \
     -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
