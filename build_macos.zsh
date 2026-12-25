@@ -106,9 +106,12 @@ if [[ -f "${ENV_FILE}" ]]; then
         value="${line#*=}"
         value="${value#\"}" ; value="${value%\"}"   # strip surrounding quotes
         value="${value#\'}" ; value="${value%\'}"
-        if [[ -z "${(P)key:-}" ]]; then
-            export "$key=$value"
+        # .env が優先 (build_windows.ps1 と同じ理由: シェル設定や先に回した別製品のスクリプトで
+        # export された値が残っていると、別製品の Wrap Config で AAX に署名してしまう)。差があれば表示。
+        if [[ -n "${(P)key:-}" && "${(P)key}" != "$value" ]]; then
+            echo -e "${color_yellow}  .env overrides inherited ${key}${color_reset}"
         fi
+        export "$key=$value"
     done < "${ENV_FILE}"
 fi
 

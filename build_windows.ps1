@@ -56,6 +56,11 @@ Write-Header "ZeroComp $Version Build Script"
 $EnvFilePath = "$RootDir\.env"
 if (Test-Path $EnvFilePath) {
     Write-Host "Loading environment variables from .env ..." -ForegroundColor Gray
+    # .env の値をプロセス環境変数に載せる。**.env が優先**: 各ビルドスクリプトはここで載せた変数を
+    # セッションに残すので、同じターミナルで別プロジェクトのスクリプトを先に回していると、その値
+    # (例: MixCompare の PACE_ORGANIZATION = Wrap Config GUID) が残ったまま .env が読み飛ばされ、
+    # 別製品の Wrap Config で AAX に署名してしまった (2026-09-21、Synth-80)。以前は「既にあれば
+    # 触らない」だった。環境に別の値があったキーは上書きしたことを表示する。
     Get-Content $EnvFilePath | ForEach-Object {
         $line = $_.Trim()
         if ($line -and -not $line.StartsWith("#")) {
@@ -63,9 +68,11 @@ if (Test-Path $EnvFilePath) {
             if ($eqIdx -gt 0) {
                 $key   = $line.Substring(0, $eqIdx).Trim()
                 $value = $line.Substring($eqIdx + 1).Trim().Trim('"').Trim("'")
-                if (-not (Get-Item "env:$key" -ErrorAction SilentlyContinue)) {
-                    [Environment]::SetEnvironmentVariable($key, $value, "Process")
+                $existing = [Environment]::GetEnvironmentVariable($key, "Process")
+                if ($null -ne $existing -and $existing -ne $value) {
+                    Write-Host "  .env overrides inherited $key (it was already set in this session or the OS environment)" -ForegroundColor Yellow
                 }
+                [Environment]::SetEnvironmentVariable($key, $value, "Process")
             }
         }
     }
