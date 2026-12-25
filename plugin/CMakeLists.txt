@@ -14,7 +14,13 @@ set(JUCE_FRONTEND_DIR "${JUCE_MODULES_DIR}/juce_gui_extra/native/typescript/webv
 if(NOT IS_DIRECTORY "${JUCE_FRONTEND_DIR}")
     set(JUCE_FRONTEND_DIR "${JUCE_MODULES_DIR}/juce_gui_extra/native/javascript")
 endif()
-file(COPY "${JUCE_FRONTEND_DIR}/" DESTINATION "${WEBVIEW_FILES_SOURCE_DIR}/js/juce/")
+# 使うのは手動確認用の test.html だけ（本番の画面は npm の @juce-framework/webview を取り込む）。
+# "dist" という名前を除外するフォルダ同期で届いた JUCE には無いので、そのときは飛ばす。
+if(IS_DIRECTORY "${JUCE_FRONTEND_DIR}")
+    file(COPY "${JUCE_FRONTEND_DIR}/" DESTINATION "${WEBVIEW_FILES_SOURCE_DIR}/js/juce/")
+else()
+    message(STATUS "JUCE frontend files not found (only test.html needs them): ${JUCE_FRONTEND_DIR}")
+endif()
 
 # プラットフォーム別アイコン引数
 set(ICON_ARGS)
