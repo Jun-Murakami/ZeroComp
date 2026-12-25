@@ -79,15 +79,19 @@ endif()
 # 共有設定: 子ディレクトリへ渡すソースルート
 set(ZEROCOMP_SRC_DIR "${CMAKE_SOURCE_DIR}/plugin/src")
 
-# スマホリモート（JmRemote）。JmRemote を公開するまでは既定で無効（OSS ビルドに影響しない）。
-#  有効化: -DZEROCOMP_ENABLE_REMOTE=ON
-#  手元の JmRemote を使う: -DFETCHCONTENT_SOURCE_DIR_JMREMOTE=<JmRemote のパス>（タグ取得の代わり）
-option(ZEROCOMP_ENABLE_REMOTE "Build the JmRemote smartphone remote" OFF)
+# スマホリモート（JmRemote）。既定で有効。無効化: -DZEROCOMP_ENABLE_REMOTE=OFF
+#  取得元: 隣に JmRemote の作業コピー（../JmRemote）があればそれを使い、なければ GitHub からタグを取得する。
+#  別の場所を使う: -DFETCHCONTENT_SOURCE_DIR_JMREMOTE=<JmRemote のパス>
+option(ZEROCOMP_ENABLE_REMOTE "Build the JmRemote smartphone remote" ON)
 set(ZEROCOMP_JMREMOTE_GIT_REPOSITORY "https://github.com/Jun-Murakami/JmRemote.git"
     CACHE STRING "JmRemote repository (FetchContent)")
 set(ZEROCOMP_JMREMOTE_GIT_TAG "v0.1.0" CACHE STRING "JmRemote tag to build against")
 if(ZEROCOMP_ENABLE_REMOTE)
     include(FetchContent)
+    if(NOT FETCHCONTENT_SOURCE_DIR_JMREMOTE AND EXISTS "${CMAKE_SOURCE_DIR}/../JmRemote/cpp/CMakeLists.txt")
+        get_filename_component(_jmremote_sibling "${CMAKE_SOURCE_DIR}/../JmRemote" ABSOLUTE)
+        set(FETCHCONTENT_SOURCE_DIR_JMREMOTE "${_jmremote_sibling}" CACHE PATH "JmRemote working copy" FORCE)
+    endif()
     FetchContent_Declare(jmremote
         GIT_REPOSITORY "${ZEROCOMP_JMREMOTE_GIT_REPOSITORY}"
         GIT_TAG "${ZEROCOMP_JMREMOTE_GIT_TAG}"
