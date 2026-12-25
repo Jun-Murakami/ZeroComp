@@ -33,6 +33,15 @@ bool isSavedParameter(const juce::RangedAudioParameter& p)
     return std::find(notSaved.begin(), notSaved.end(), p.paramID) == notSaved.end();
 }
 
+// 有効数字 4 桁（末尾の 0 は付けない）。%g だけだと、丸めた結果の末尾の 0 を macOS では残すことがある
+//  （15005 が 1.5e+04 ではなく 1.500e+04）。どの OS でも同じになるよう、いったん 0 を全部付けてから取る
+juce::String shortNumber(float value)
+{
+    const auto text = juce::String::formatted("%#.4g", static_cast<double>(value));
+    const auto digits = text.upToFirstOccurrenceOf("e", false, false);
+    return digits.trimCharactersAtEnd("0").trimCharactersAtEnd(".") + text.substring(digits.length());
+}
+
 // 1 行 1 パラメータ。並び順も含めて、保存済みのセッションとオートメーションが頼りにしているもの全部
 juce::StringArray describeParameters(juce::AudioProcessor& processor)
 {
@@ -41,10 +50,10 @@ juce::StringArray describeParameters(juce::AudioProcessor& processor)
     {
         juce::StringArray values;
         for (const float norm : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
-            values.add(juce::String::formatted("%.4g", static_cast<double>(p->convertFrom0to1(norm))));
+            values.add(shortNumber(p->convertFrom0to1(norm)));
         juce::String line;
         line << p->paramID << " | " << p->getName(64) << " | " << p->getLabel()
-             << " | default " << juce::String::formatted("%.4g", static_cast<double>(p->convertFrom0to1(p->getDefaultValue())))
+             << " | default " << shortNumber(p->convertFrom0to1(p->getDefaultValue()))
              << " | 0..1: " << values.joinIntoString(" ")
              << " | " << (p->isAutomatable() ? "automatable" : "not automatable") << (p->isMetaParameter() ? ", meta" : "");
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*>(p))
