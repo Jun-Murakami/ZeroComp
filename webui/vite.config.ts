@@ -44,6 +44,9 @@ export default defineConfig({
     },
   },
   build: {
+    // 画面は OS の WebKit で動くので、構文の下限を対応 OS（macOS 10.15 = Safari 13）に合わせる。
+    // 指定がないと Vite の既定（Safari 16 以降）になり、古い macOS では画面が無地になる。
+    target: ['safari13'],
     outDir: '../plugin/ui/public',
     emptyOutDir: true,
     rollupOptions: {
