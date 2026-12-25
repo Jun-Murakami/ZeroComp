@@ -532,6 +532,8 @@ void ZeroCompAudioProcessorEditor::applyWindowResize(
     //  （resized() が再発火する）まで保留する。JS は往復1件ずつ送るようになり、高頻度送信で
     //  ホストがリクエストを取りこぼす齟齬（黒残り/見切れ）を防ぐ。
     resolveResizeAck();  // 以前の保留が残っていれば先に解決（安全策）
+    // 再同期ジグルの 1px 戻しが残っていれば取り消す。残すと次の tick が、この要求を古いサイズで上書きする。
+    resyncStep2Pending = false;
     lastResizeActivityMs = juce::Time::getMillisecondCounter();
     settleReconcileDone = false;
 
