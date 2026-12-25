@@ -9,8 +9,12 @@ endif()
 # WebView Files のソースディレクトリ
 set(WEBVIEW_FILES_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ui/public")
 
-# JUCE のフロントエンドライブラリをコピー
-file(COPY "${JUCE_MODULES_DIR}/juce_gui_extra/native/javascript/" DESTINATION "${WEBVIEW_FILES_SOURCE_DIR}/js/juce/")
+# JUCE のフロントエンドライブラリをコピー（JUCE 9 で TypeScript 化され、場所が変わった。dist が変換済みの JS）
+set(JUCE_FRONTEND_DIR "${JUCE_MODULES_DIR}/juce_gui_extra/native/typescript/webview-interop/dist")
+if(NOT IS_DIRECTORY "${JUCE_FRONTEND_DIR}")
+    set(JUCE_FRONTEND_DIR "${JUCE_MODULES_DIR}/juce_gui_extra/native/javascript")
+endif()
+file(COPY "${JUCE_FRONTEND_DIR}/" DESTINATION "${WEBVIEW_FILES_SOURCE_DIR}/js/juce/")
 
 # プラットフォーム別アイコン引数
 set(ICON_ARGS)
@@ -78,6 +82,9 @@ target_sources(ZeroComp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PluginProcessor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util/DiagnosticLog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util/DiagnosticLog.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/util/DlError.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/util/WebViewStartupMonitor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/util/WebViewStartupMonitor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PluginProcessor.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParameterIDs.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/KeyEventForwarder.cpp
@@ -158,6 +165,8 @@ endif()
 target_compile_definitions(ZeroComp PUBLIC
     JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
+    JUCE_USE_OPUS=0   # JUCE 9 で増えた Opus と WebP は使わない（入れると約 1 MB 増える）
+    JUCE_USE_WEBP=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_WIN_PER_MONITOR_DPI_AWARE=1
     $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:JUCE_DEBUG=1>
@@ -226,6 +235,15 @@ add_dependencies(WebViewFiles ZipWebViewFiles)
 target_link_libraries(ZeroComp PRIVATE
     $<$<NOT:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>>:WebViewFiles>
 )
+
+# スマホリモート（JmRemote）の製品結線層
+if(ZEROCOMP_ENABLE_REMOTE)
+    target_sources(ZeroComp PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/ZeroCompRemote.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/ZeroCompRemote.h)
+    target_link_libraries(ZeroComp PRIVATE jmremote::juce_adapter)
+    target_compile_definitions(ZeroComp PRIVATE ZEROCOMP_ENABLE_REMOTE=1)
+endif()
 
 # Windows 固有設定
 if(WIN32)

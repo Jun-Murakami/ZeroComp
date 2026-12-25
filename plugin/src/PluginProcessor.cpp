@@ -87,9 +87,21 @@ ZeroCompAudioProcessor::ZeroCompAudioProcessor()
 {
     // WebView 起動診断ログ + Linux 描画/起動緩和策（エディタ生成より前に実行）
     wvdiag::DiagnosticLog::install(ZEROCOMP_PRODUCT_NAME, ZEROCOMP_VERSION_STRING);
+
+#if ZEROCOMP_ENABLE_REMOTE
+    // 作るだけでは通信しない。読み込みから 1.5 秒たってから JmRemote Hub を探し、見つけたらつなぐ
+    //  （プラグインスキャンで一瞬だけ作られるインスタンスはつながらない）。
+    remote = std::make_unique<jmremote::JuceRemoteSession>(*this, parameters, zc::remote::makeProduct(*this));
+#endif
 }
 
-ZeroCompAudioProcessor::~ZeroCompAudioProcessor() = default;
+ZeroCompAudioProcessor::~ZeroCompAudioProcessor()
+{
+#if ZEROCOMP_ENABLE_REMOTE
+    remote.reset();
+#endif
+    meterSnapshotTimer.stopTimer();
+}
 
 void ZeroCompAudioProcessor::pushWaveformSample(float absPeakSample, float perSampleGainLin) noexcept
 {
@@ -109,10 +121,145 @@ void ZeroCompAudioProcessor::pushWaveformSample(float absPeakSample, float perSa
             waveformMinGainBuffer[static_cast<size_t>(start1)] = waveformSliceMinGainAccum;
             waveformFifo.finishedWrite(1);
         }
+        // スマホリモート用の 2 本目（受信中だけ）。満杯なら同じく最新を捨てる
+        if (remoteWaveformEnabled.load(std::memory_order_relaxed))
+        {
+            int r1 = 0, rs1 = 0, r2 = 0, rs2 = 0;
+            remoteWaveformFifo.prepareToWrite(1, r1, rs1, r2, rs2);
+            if (rs1 > 0)
+            {
+                remoteWaveformPeakBuffer   [static_cast<size_t>(r1)] = waveformSlicePeakAccum;
+                remoteWaveformMinGainBuffer[static_cast<size_t>(r1)] = waveformSliceMinGainAccum;
+                remoteWaveformFifo.finishedWrite(1);
+            }
+        }
         waveformSliceSampleCount  = 0;
         waveformSlicePeakAccum    = 0.0f;
         waveformSliceMinGainAccum = 1.0f;
     }
+}
+
+void ZeroCompAudioProcessor::setRemoteWaveformEnabled(bool enabled) noexcept
+{
+    if (enabled)
+    {
+        // 前回の受信の残りを読み捨ててから書き込みを始めてもらう（消費側の操作だけで済ませる）
+        const int stale = remoteWaveformFifo.getNumReady();
+        if (stale > 0)
+        {
+            int s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+            remoteWaveformFifo.prepareToRead(stale, s1, n1, s2, n2);
+            remoteWaveformFifo.finishedRead(n1 + n2);
+        }
+    }
+    remoteWaveformEnabled.store(enabled, std::memory_order_relaxed);
+}
+
+int ZeroCompAudioProcessor::readRemoteWaveform(float* peaks, float* grDbs, int maxSlices) noexcept
+{
+    if (maxSlices <= 0)
+        return 0;
+    int ready = remoteWaveformFifo.getNumReady();
+    // 受信が滞って溜まりすぎたら古い分を捨てる（スマホの表示を今に追いつかせる）
+    if (ready > maxSlices * 3)
+    {
+        int s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+        remoteWaveformFifo.prepareToRead(ready - maxSlices, s1, n1, s2, n2);
+        remoteWaveformFifo.finishedRead(n1 + n2);
+        ready = remoteWaveformFifo.getNumReady();
+    }
+    const int count = juce::jmin(ready, maxSlices);
+    if (count <= 0)
+        return 0;
+    int s1 = 0, n1 = 0, s2 = 0, n2 = 0;
+    remoteWaveformFifo.prepareToRead(count, s1, n1, s2, n2);
+    int out = 0;
+    auto copy = [&](int start, int size)
+    {
+        for (int i = 0; i < size; ++i, ++out)
+        {
+            const auto idx = static_cast<size_t>(start + i);
+            const float gLin = remoteWaveformMinGainBuffer[idx];
+            peaks[out] = remoteWaveformPeakBuffer[idx];
+            grDbs[out] = (gLin >= 1.0f) ? 0.0f : -juce::Decibels::gainToDecibels(gLin, -60.0f);
+        }
+    };
+    copy(s1, n1);
+    copy(s2, n2);
+    remoteWaveformFifo.finishedRead(n1 + n2);
+    return out;
+}
+
+void ZeroCompAudioProcessor::acquireMeterSnapshot()
+{
+    jassert(juce::MessageManager::existsAndIsCurrentThread());
+    if (meterSnapshotUsers++ == 0)
+        meterSnapshotTimer.startTimerHz(60);
+}
+
+void ZeroCompAudioProcessor::releaseMeterSnapshot()
+{
+    jassert(juce::MessageManager::existsAndIsCurrentThread());
+    if (meterSnapshotUsers > 0 && --meterSnapshotUsers == 0)
+        meterSnapshotTimer.stopTimer();
+}
+
+ZeroCompAudioProcessor::MeterSnapshot ZeroCompAudioProcessor::getMeterSnapshot() const noexcept
+{
+    MeterSnapshot s;
+    s.inPeakL = snapInPeakL.load(std::memory_order_acquire);
+    s.inPeakR = snapInPeakR.load(std::memory_order_acquire);
+    s.outPeakL = snapOutPeakL.load(std::memory_order_acquire);
+    s.outPeakR = snapOutPeakR.load(std::memory_order_acquire);
+    s.inRmsL = snapInRmsL.load(std::memory_order_acquire);
+    s.inRmsR = snapInRmsR.load(std::memory_order_acquire);
+    s.outRmsL = snapOutRmsL.load(std::memory_order_acquire);
+    s.outRmsR = snapOutRmsR.load(std::memory_order_acquire);
+    s.minGainLin = snapMinGain.load(std::memory_order_acquire);
+    return s;
+}
+
+void ZeroCompAudioProcessor::updateMeterSnapshot()
+{
+    // ここが区間最大の唯一の読み手（以前は Editor の timerCallback が読んでいた。係数も同じ）。
+    //  60Hz で約 20 dB/sec のリリースカーブ相当。
+    //  - Peak/RMS: processBlock が atomicMaxFloat で突き上げ、ここで毎フレーム係数を掛けて戻す。
+    //  - GR:       1.0（リダクション無し）に向かってインバース減衰する。
+    constexpr float kPeakDecay = 0.965f;
+    constexpr float kRmsDecay  = 0.965f;
+    constexpr float kGrDecay   = 0.965f;
+
+    auto readAndDecayMax = [](std::atomic<float>& slot, float decay) noexcept
+    {
+        float cur = slot.load(std::memory_order_relaxed);
+        float next = cur * decay;
+        while (! slot.compare_exchange_weak(cur, next,
+                                             std::memory_order_acq_rel,
+                                             std::memory_order_relaxed))
+            next = cur * decay;
+        return cur;
+    };
+
+    auto readAndDecayTowardsOne = [](std::atomic<float>& slot, float decay) noexcept
+    {
+        float cur = slot.load(std::memory_order_relaxed);
+        float next = 1.0f - (1.0f - cur) * decay;
+        while (! slot.compare_exchange_weak(cur, next,
+                                             std::memory_order_acq_rel,
+                                             std::memory_order_relaxed))
+            next = 1.0f - (1.0f - cur) * decay;
+        return cur;
+    };
+
+    snapInPeakL.store(readAndDecayMax(inPeakAccumL, kPeakDecay), std::memory_order_release);
+    snapInPeakR.store(readAndDecayMax(inPeakAccumR, kPeakDecay), std::memory_order_release);
+    snapOutPeakL.store(readAndDecayMax(outPeakAccumL, kPeakDecay), std::memory_order_release);
+    snapOutPeakR.store(readAndDecayMax(outPeakAccumR, kPeakDecay), std::memory_order_release);
+    snapInRmsL.store(readAndDecayMax(inRmsAccumL, kRmsDecay), std::memory_order_release);
+    snapInRmsR.store(readAndDecayMax(inRmsAccumR, kRmsDecay), std::memory_order_release);
+    snapOutRmsL.store(readAndDecayMax(outRmsAccumL, kRmsDecay), std::memory_order_release);
+    snapOutRmsR.store(readAndDecayMax(outRmsAccumR, kRmsDecay), std::memory_order_release);
+    snapMinGain.store(readAndDecayTowardsOne(minGainAccum, kGrDecay), std::memory_order_release);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ZeroCompAudioProcessor::createParameterLayout()
@@ -501,7 +648,12 @@ juce::AudioProcessorEditor* ZeroCompAudioProcessor::createEditor()
 
 void ZeroCompAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    if (auto xml = parameters.copyState().createXml())
+    auto state = parameters.copyState();
+#if ZEROCOMP_ENABLE_REMOTE
+    // スマホリモートのインスタンス ID と「利用者が OFF にした」を子ノード "Remote" に保存する
+    remote->saveTo(state);
+#endif
+    if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
 
@@ -510,9 +662,76 @@ void ZeroCompAudioProcessor::setStateInformation(const void* data, int sizeInByt
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
     {
         if (xml->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        {
+            auto state = juce::ValueTree::fromXml(*xml);
+#if ZEROCOMP_ENABLE_REMOTE
+            remote->restoreFrom(state);
+#endif
+            // "Remote" はパラメータではないので APVTS の状態には入れない
+            state.removeChild(state.getChildWithName("Remote"), nullptr);
+            parameters.replaceState(state);
+        }
     }
 }
+
+void ZeroCompAudioProcessor::updateTrackProperties(const TrackProperties& properties)
+{
+#if ZEROCOMP_ENABLE_REMOTE
+    // DAW のトラック名と色をスマホの一覧に出す
+    remote->setTrackProperties(properties);
+#else
+    juce::ignoreUnused(properties);
+#endif
+}
+
+ZeroCompAudioProcessor::RemoteInfo ZeroCompAudioProcessor::getRemoteInfo() const
+{
+    RemoteInfo info;
+#if ZEROCOMP_ENABLE_REMOTE
+    const auto session = remote->info();
+    info.available = true;
+    info.enabled = session.enabled;
+    info.running = session.running;
+    info.connected = session.connected;
+    info.status = juce::String(session.status);
+#endif
+    return info;
+}
+
+void ZeroCompAudioProcessor::setRemoteEnabled(bool enabled)
+{
+#if ZEROCOMP_ENABLE_REMOTE
+    remote->setUserEnabled(enabled);
+#else
+    juce::ignoreUnused(enabled);
+#endif
+}
+
+#if ZEROCOMP_ENABLE_REMOTE
+juce::VST3ClientExtensions* ZeroCompAudioProcessor::getVST3ClientExtensions()
+{
+    return remote->vst3ClientExtensions();
+}
+#endif
+
+bool ZeroCompAudioProcessor::consumeRemoteIdentifyRequest()
+{
+#if ZEROCOMP_ENABLE_REMOTE
+    return remote->consumeIdentifyRequest();
+#else
+    return false;
+#endif
+}
+
+bool ZeroCompAudioProcessor::isRemoteHubRunning() const
+{
+#if ZEROCOMP_ENABLE_REMOTE
+    return jmremote::JuceRemoteSession::isHubRunning();
+#else
+    return false;
+#endif
+}
+
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {

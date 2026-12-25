@@ -79,8 +79,35 @@ endif()
 # 共有設定: 子ディレクトリへ渡すソースルート
 set(ZEROCOMP_SRC_DIR "${CMAKE_SOURCE_DIR}/plugin/src")
 
+# スマホリモート（JmRemote）。JmRemote を公開するまでは既定で無効（OSS ビルドに影響しない）。
+#  有効化: -DZEROCOMP_ENABLE_REMOTE=ON
+#  手元の JmRemote を使う: -DFETCHCONTENT_SOURCE_DIR_JMREMOTE=<JmRemote のパス>（タグ取得の代わり）
+option(ZEROCOMP_ENABLE_REMOTE "Build the JmRemote smartphone remote" OFF)
+set(ZEROCOMP_JMREMOTE_GIT_REPOSITORY "https://github.com/Jun-Murakami/JmRemote.git"
+    CACHE STRING "JmRemote repository (FetchContent)")
+set(ZEROCOMP_JMREMOTE_GIT_TAG "v0.1.0" CACHE STRING "JmRemote tag to build against")
+if(ZEROCOMP_ENABLE_REMOTE)
+    include(FetchContent)
+    FetchContent_Declare(jmremote
+        GIT_REPOSITORY "${ZEROCOMP_JMREMOTE_GIT_REPOSITORY}"
+        GIT_TAG "${ZEROCOMP_JMREMOTE_GIT_TAG}"
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR cpp)
+    FetchContent_MakeAvailable(jmremote)
+    message(STATUS "JmRemote: ${jmremote_SOURCE_DIR}")
+endif()
+
 # プラグイン定義は plugin/CMakeLists.txt に分離
 add_subdirectory(plugin)
+
+# ユニットテスト（tests/CMakeLists.txt）。Catch2 を GitHub から取得するので、オフラインでは OFF にする
+option(ZEROCOMP_UNIT_TESTS "Build the unit tests (fetches Catch2)" ON)
+# 各プラグイン形式のビルド前にテストを通す。急いで繰り返すときは OFF にできる
+option(ZEROCOMP_TEST_GATE "Run the unit tests before building the plugin formats" ON)
+if(ZEROCOMP_UNIT_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
 
 # カスタムターゲット: WebUIのビルド
 add_custom_target(webui_build

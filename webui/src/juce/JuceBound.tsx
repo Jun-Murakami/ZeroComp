@@ -6,7 +6,7 @@ import { type SxProps, Slider, Checkbox, FormControl, InputLabel, MenuItem, Sele
 type SelectNumberEvent =
   | React.ChangeEvent<Omit<HTMLInputElement, 'value'> & { value: number }>
   | (Event & { target: { value: number; name: string } });
-import { getSliderState, getToggleState, getComboBoxState } from 'juce-framework-frontend-mirror';
+import { getSliderState, getToggleState, getComboBoxState } from '@juce-framework/webview';
 
 type SliderProps = {
   identifier: string;

@@ -1,0 +1,27 @@
+diff --git a/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp b/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
+index 77b3dd60ef..5ad601e6dd 100644
+--- a/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
++++ b/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
+@@ -2044,13 +2044,20 @@ void XWindowSystem::updateSizeHints (::Window windowH, ComponentPeer& peer, Rect
+         hints->width  = physicalBounds.getWidth();
+         hints->height = physicalBounds.getHeight();
+ 
+-        if ((peer.getStyleFlags() & ComponentPeer::windowIsResizable) == 0)
++        // DAW に埋め込まれた窓には大きさの制限を付けない。大きさを決めるのはウィンドウマネージャーではなくホストで、
++        //  制限（最小＝最大＝今の大きさ）が残っていると、それを読むホストは窓を広げられない
++        //  （suil を使う Ardour の LV2 で、右下のグリップをドラッグしても窓が変わらない）。JUCE 8 では直後の
++        //  xSetWMNormalHints が制限を消していた。
++        auto* linuxPeer = dynamic_cast<LinuxComponentPeer*> (&peer);
++        const auto hasLimits = linuxPeer == nullptr || linuxPeer->getParentWindow() == 0;
++
++        if (hasLimits && (peer.getStyleFlags() & ComponentPeer::windowIsResizable) == 0)
+         {
+             hints->min_width  = hints->max_width  = physicalBounds.getWidth();
+             hints->min_height = hints->max_height = physicalBounds.getHeight();
+             hints->flags |= PMinSize | PMaxSize;
+         }
+-        else if (auto* c = peer.getConstrainer())
++        else if (auto* c = peer.getConstrainer(); hasLimits && c != nullptr)
+         {
+             const auto windowBorder = [&]() -> BorderSize<int>
+             {

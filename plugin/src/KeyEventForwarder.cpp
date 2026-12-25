@@ -28,8 +28,8 @@ namespace zc
 
 #if JUCE_LINUX || JUCE_BSD
 // ---- Linux(X11) 実装 ----------------------------------------------------------
-//  Windows の PostMessage 相当。ホストのトップレベルウィンドウへ XSendEvent でキーイベントを
-//  合成送出し、DAW のキーボードショートカットへ届ける。WebView(別プロセスの WebKitGTK)が
+//  Windows の PostMessage 相当。ホストの窓へ XSendEvent でキーイベントを合成送出し、
+//  DAW のキーボードショートカットへ届ける。WebView(別プロセスの WebKitGTK)が
 //  キーを奪うため、JS→native→XSendEvent でホストに橋渡しする。
 namespace
 {
@@ -40,24 +40,53 @@ namespace
         return display;
     }
 
-    // プラグインの埋め込みウィンドウから親を辿り、root 直下のトップレベル（= DAW の窓）を返す。
+    // 親ウィンドウを返す。root 直下なら 0。
+    ::Window getParentWindow (Display* display, ::Window window)
+    {
+        ::Window root = 0, parent = 0, *children = nullptr;
+        unsigned int numChildren = 0;
+        if (! XQueryTree (display, window, &root, &parent, &children, &numChildren))
+            return 0;
+        if (children != nullptr)
+            XFree (children);
+        return parent == root ? 0 : parent;
+    }
+
+    // WM_STATE は、ウィンドウマネージャーがアプリのトップレベルウィンドウにだけ付ける（ICCCM）。
+    bool hasWmState (Display* display, ::Window window)
+    {
+        const Atom wmState = XInternAtom (display, "WM_STATE", False);
+        Atom type = None;
+        int format = 0;
+        unsigned long numItems = 0, bytesAfter = 0;
+        unsigned char* data = nullptr;
+        const int status = XGetWindowProperty (display, window, wmState, 0, 0, False, AnyPropertyType,
+                                               &type, &format, &numItems, &bytesAfter, &data);
+        if (data != nullptr)
+            XFree (data);
+        return status == Success && type != None;
+    }
+
+    // プラグインの埋め込みウィンドウから親を辿り、それを載せている DAW の窓を返す。
+    //  root 直下まで辿ると、ウィンドウマネージャーが被せた枠に当たり、そこへ送ったキーは誰にも読まれない。
     ::Window resolveHostTopLevel (Display* display, ::Window start)
     {
-        const ::Window root = DefaultRootWindow (display);
         ::Window current = start;
-        for (int guard = 0; guard < 24 && current != 0; ++guard)
+        for (int guard = 0; guard < 24 && ! hasWmState (display, current); ++guard)
         {
-            ::Window r = 0, parent = 0, *children = nullptr;
-            unsigned int numChildren = 0;
-            if (! XQueryTree (display, current, &r, &parent, &children, &numChildren))
-                break;
-            if (children != nullptr)
-                XFree (children);
-            if (parent == 0 || parent == root)
-                break; // current が root 直下のトップレベル
+            const ::Window parent = getParentWindow (display, current);
+            if (parent == 0)
+                break; // ウィンドウマネージャーがない環境。current が root 直下のトップレベル
             current = parent;
         }
         return current;
+    }
+
+    bool listensToKeys (Display* display, ::Window window)
+    {
+        XWindowAttributes attributes;
+        return XGetWindowAttributes (display, window, &attributes) != 0
+            && (attributes.all_event_masks & KeyPressMask) != 0;
     }
 
     // DOM の code（物理キー）/ key（文字）から X11 KeySym へ変換（Windows の domCodeToVirtualKey 相当）。
@@ -189,9 +218,18 @@ namespace
         if (static_cast<bool> (eventData.getProperty ("altKey",   false))) state |= Mod1Mask;
         if (static_cast<bool> (eventData.getProperty ("metaKey",  false))) state |= Mod4Mask;
 
-        const ::Window target = resolveHostTopLevel (display, pluginWindow);
-        if (target == 0)
-            return false;
+        ::Window target = resolveHostTopLevel (display, pluginWindow);
+        if (target == pluginWindow)
+            return false; // Standalone など、載せているホストがない（自分に送ると、同じキーが戻ってくる）
+
+        long eventMask = isKeyDown ? KeyPressMask : KeyReleaseMask;
+        if (! listensToKeys (display, target))
+        {
+            // REAPER（SWELL）の窓はキーを XInput2 で読むので、通常のキーイベントは届かない。代わりに、プラグインに渡した
+            //  親ウィンドウ宛ての合成キーを自分のキー入力として扱う。マスク 0 なら、その窓を作ったアプリへ直接届く。
+            target = getParentWindow (display, pluginWindow);
+            eventMask = NoEventMask;
+        }
 
         XKeyEvent ev;
         std::memset (&ev, 0, sizeof (ev));
@@ -207,8 +245,7 @@ namespace
         ev.keycode  = keycode;
         ev.type     = isKeyDown ? KeyPress : KeyRelease;
 
-        XSendEvent (display, target, True, isKeyDown ? KeyPressMask : KeyReleaseMask,
-                    reinterpret_cast<XEvent*> (&ev));
+        XSendEvent (display, target, eventMask != NoEventMask, eventMask, reinterpret_cast<XEvent*> (&ev));
         XFlush (display);
         return true;
     }
@@ -328,7 +365,7 @@ bool KeyEventForwarder::forwardKeyEventToHost(const juce::var& eventData, juce::
 #elif JUCE_MAC
     return dispatchKeyEventUsingCocoa(eventData, editorComponent);
 #elif JUCE_LINUX || JUCE_BSD
-    // X11: ホストのトップレベルウィンドウへキーイベントを合成送出する（Windows の PostMessage 相当）。
+    // X11: ホストの窓へキーイベントを合成送出する（Windows の PostMessage 相当）。
     return dispatchKeyEventUsingX11 (eventData, editorComponent, isKeyDown);
 #else
     return false;

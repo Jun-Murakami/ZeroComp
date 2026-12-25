@@ -70,7 +70,8 @@ private:
         std::vector<float> buffer;
         std::size_t writeIndex = 0;
         std::size_t bufferSize = 0;
-        float sum = 0.0f;
+        // 足し引きを続けるので double。float だと誤差がたまり、大きな音の後の小さな音を読めなくなる
+        double sum = 0.0;
         bool isFull = false;
     };
 

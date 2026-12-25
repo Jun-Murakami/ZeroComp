@@ -50,10 +50,10 @@ Giannoulis/Massberg/Reiss 2012 に準拠:
 
 ### UI/UX 原則
 
-- ダークテーマ前提。MUI v7、`@fontsource/jost` をデフォルトフォントに使用
+- ダークテーマ前提。MUI v9、`@fontsource/jost` をデフォルトフォントに使用
 - メーターは HiDPI 対応 canvas で描画
 - 縦フェーダーは `ParameterFader` に一本化（linear / log skew 両対応）
-  - frontend-mirror は lambda 形式 skew を認識できないので、log 変換は UI 側で `valueToNorm` / `normToValue` を使って行う
+  - @juce-framework/webview は lambda 形式 skew を認識できないので、log 変換は UI 側で `valueToNorm` / `normToValue` を使って行う
 - 横スライダーは `HorizontalParameter` を使用。Knee/Attack/Release の配置に最適
 - 数値入力欄は `block-host-shortcuts` クラスでキーイベントの DAW 転送を抑制
 - 既定値: Threshold 0 / Ratio 4:1 / Knee 6 dB / Attack 10 ms / Release 100 ms / Output 0 dB
@@ -117,6 +117,7 @@ lookahead も oversampling も**使わない**。
 
 ### ビルド
 
+- テスト: 各形式のビルド前にユニットテスト（`tests/`）が自動で走る。書き方と DAW での確認手順は [AGENTS.md](./AGENTS.md) の「テスト」を参照
 - Dev: WebView は `http://127.0.0.1:5173`（Vite dev server）
 - Prod: `webui build` を zip 化 → `juce_add_binary_data` で埋め込み
 - AAX SDK は `aax-sdk/` 配下に配置された場合のみ自動的に有効化
@@ -129,7 +130,7 @@ lookahead も oversampling も**使わない**。
   - LV2 / CLAP は **Linux ビルドでのみ** 有効化（`if(UNIX AND NOT APPLE)` で条件分岐）。Windows / macOS の既存リリース経路には影響させない
   - LV2URI: `https://junmurakami.com/apps/zerocomp`（`plugin/CMakeLists.txt` の `juce_add_plugin` 内）。LV2 規約上 stable な URI 必須なのでバージョンを跨いで変更しない
   - CLAP: `clap-juce-extensions` を submodule として取り込み、`clap_juce_extensions_plugin(... CLAP_ID "com.junmurakami.zerocomp" CLAP_FEATURES audio-effect compressor)` を呼ぶ
-  - 必要 apt パッケージ: `build-essential pkg-config cmake ninja-build git libasound2-dev libjack-jackd2-dev libcurl4-openssl-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libwebkit2gtk-4.1-dev libglu1-mesa-dev mesa-common-dev libgtk-3-dev`
+  - 必要 apt パッケージ: `build-essential pkg-config cmake ninja-build git libasound2-dev libjack-jackd2-dev libcurl4-openssl-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libxi-dev libwebkit2gtk-4.1-dev libglu1-mesa-dev mesa-common-dev libgtk-3-dev`
 
 #### WASM ビルド（Web デモ用 DSP）
 
@@ -163,10 +164,11 @@ lookahead も oversampling も**使わない**。
 
 ### JUCE パッチ機構（Linux WebView 修正）
 
-- `patches/juce-webview-linux-{utf8,ldpath,soname,childlog}.patch` を `cmake/ApplyJucePatch.cmake` が configure 時に冪等適用する（`git apply --reverse --check` で適用済みを判定し、未適用のみ apply）。**適用失敗・パッチ欠落は FATAL**（かつて WARNING で握りつぶし、パッチ無しバイナリを黙って出荷する事故があった）。失敗時は **touched files を `git checkout HEAD --` で pristine 化して全パッチを再適用する自動リカバリ**を持つ（旧版が焼き込まれた stale ツリーを回復）。
-  - utf8: 非ASCII文字化け修正（＋LV2 HiDPI） / ldpath: WebView 子プロセスの `LD_LIBRARY_PATH` サニタイズ＋`GDK_BACKEND=x11` 固定 / soname: `dlopen` をバージョン付き SONAME（`.so.0` 等）へフォールバック / childlog: 子プロセスの stdout/stderr をログへ dup2。**この順序でのみ適用可**（childlog は soname が追加した行を文脈に含む）。
-- **JUCE の C/C++ ソースは CRLF**（`git show HEAD:*.cpp` の生バイトが `\r\n`。autocrlf 副作用ではなくリポジトリの blob 自体）。よってパッチも **CRLF 必須**。`.gitattributes` の `patches/*.patch text eol=crlf` で、コミットしたマシンの改行設定に依存せず**チェックアウト時に必ず CRLF を実体化**する（`-text` はバイト保全なので、どこかのマシンで LF 保存されると劣化し configure が FATAL する）。
-- **マスター同期**: 親 `../patches`（= `JUCE/patches`、**マシンローカルで git 非管理**の共有プール）があれば、configure 時にローカル `patches/` へ**生ファイルコピーで上書き同期**される（`configure_file COPYONLY`＝gitattributes を貫通）。**パッチを編集したら必ず `../patches` にもコピー**し、マスターは CRLF・最新に保つこと。**同期を忘れてマスターだけ旧版に取り残されると、ホストビルドで新パッチが黙って旧版へ退行する**（Docker は container に `../patches` が無いので無関係）。
+- `patches/juce-webview-linux-{utf8,ldpath,soname,childlog,focus}.patch` を `cmake/ApplyJucePatch.cmake` が configure 時に冪等適用する（`git apply --reverse --check` で適用済みを判定し、未適用のみ apply）。**適用失敗・パッチ欠落は FATAL**（かつて WARNING で握りつぶし、パッチ無しバイナリを黙って出荷する事故があった）。失敗時は **touched files を `git checkout HEAD --` で pristine 化して全パッチを再適用する自動リカバリ**を持つ（旧版が焼き込まれた stale ツリーを回復）。
+  - utf8: 非ASCII文字化け修正（＋LV2 HiDPI） / ldpath: WebView 子プロセスの `LD_LIBRARY_PATH` サニタイズ＋`GDK_BACKEND=x11` 固定 / soname: `dlopen` をバージョン付き SONAME（`.so.0` 等）へフォールバック / childlog: 子プロセスの stdout/stderr をログへ dup2 / focus: 開いた直後から WebView にキーボードフォーカスを渡す（無いと最初のクリックまでキーが捨てられる）。**この順序でのみ適用可**（childlog は soname が追加した行を文脈に含む）。
+  - **JUCE 9 用のパッチは `patches/juce-9/`**（マスターも `../JuceMasterPatches/juce-9/`）。`patches/` 直下は JUCE 8 用で、どちらを使うかは `JUCE/CMakeLists.txt` の版番号で自動で決まる。JUCE 9 では soname が不要になり、LV2 の 2 つ（`juce-lv2-linux-scale`: ホストの表示倍率、`juce-lv2-linux-embedded-size`: Ardour で窓を広げられない問題）が加わる
+- **JUCE の C/C++ ソースは CRLF**（`git show HEAD:*.cpp` の生バイトが `\r\n`。autocrlf 副作用ではなくリポジトリの blob 自体）。よってパッチも **CRLF 必須**。`.gitattributes` の `patches/**/*.patch text eol=crlf` で、コミットしたマシンの改行設定に依存せず**チェックアウト時に必ず CRLF を実体化**する（`-text` はバイト保全なので、どこかのマシンで LF 保存されると劣化し configure が FATAL する）。
+- **マスター同期**: パッチの唯一の置き場は、このリポジトリの隣にクローンした `../JuceMasterPatches`（GitHub の `Jun-Murakami/JuceMasterPatches`）。あれば、configure 時にローカル `patches/` へ**生ファイルコピーで上書き同期**される（`configure_file COPYONLY`＝gitattributes を貫通）。**パッチの追加・編集は `../JuceMasterPatches` で行い、そこでコミットする**。同期されたローカル `patches/` も一緒にコミットする（隣にクローンが無いマシンと Docker の container は、こちらを使う）。**ローカルだけを直すと、次の configure で黙って旧版へ戻る**。`JuceMasterPatches` は `.gitattributes` の `*.patch -text` で改行を固定している（JUCE 用は CRLF）ので、外さないこと。
 - 姉妹6リポ（MixCompare / TinyVU / ZeroComp / ZeroEQ / ZeroLimit / TestTone）で同一機構。JUCE submodule commit が揃っていればパッチは共有可。
 
 ### バージョン管理

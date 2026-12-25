@@ -1,6 +1,6 @@
 # ZeroComp
 
-A **zero-latency** feedforward compressor for broadcast, streaming, and live production, with four analog-flavored modes (VCA / Opto / FET / Vari-Mu). Built with JUCE + WebView (Vite / React 19 / MUI 7). Ships as **VST3 / AU / AAX / Standalone** on Windows / macOS and **VST3 / LV2 / CLAP / Standalone** on Linux, plus a WebAssembly browser demo that reuses the exact same DSP.
+A **zero-latency** feedforward compressor for broadcast, streaming, and live production, with four analog-flavored modes (VCA / Opto / FET / Vari-Mu). Built with JUCE + WebView (Vite / React 19 / MUI 9). Ships as **VST3 / AU / AAX / Standalone** on Windows / macOS and **VST3 / LV2 / CLAP / Standalone** on Linux, plus a WebAssembly browser demo that reuses the exact same DSP.
 
 You can find the demo site running on WebAssembly here.
 https://zerocomp-demo.web.app/
@@ -88,7 +88,7 @@ sudo apt install -y \
   libasound2-dev libjack-jackd2-dev libcurl4-openssl-dev \
   libfreetype-dev libfontconfig1-dev \
   libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
-  libxinerama-dev libxrandr-dev libxrender-dev \
+  libxinerama-dev libxrandr-dev libxrender-dev libxi-dev \
   libwebkit2gtk-4.1-dev libglu1-mesa-dev mesa-common-dev libgtk-3-dev
 
 git submodule update --init --recursive   # JUCE + clap-juce-extensions
@@ -129,7 +129,7 @@ Debug builds load the WebUI from `http://127.0.0.1:5173`. Release builds embed t
 
 ### Web demo (WebAssembly)
 
-The same C++ compressor DSP is compiled to WebAssembly and driven by an `AudioWorklet` in the browser. The React UI is reused verbatim; a Vite alias swaps `juce-framework-frontend-mirror` for a local shim that owns parameter state and forwards changes to the AudioWorklet.
+The same C++ compressor DSP is compiled to WebAssembly and driven by an `AudioWorklet` in the browser. The React UI is reused verbatim; a Vite alias swaps `@juce-framework/webview` for a local shim that owns parameter state and forwards changes to the AudioWorklet.
 
 ```bash
 # Build the WASM module (requires emsdk activated in the shell)
@@ -241,7 +241,7 @@ ZeroComp/
 │  │  └─ momentary_processor.h    # Pure-C++ port of MomentaryProcessor
 │  ├─ CMakeLists.txt
 │  └─ build.sh                    # emcmake + emmake, copies to webui/public-web/wasm/
-├─ webui/               # Vite + React 19 + MUI 7 frontend (plugin + web demo)
+├─ webui/               # Vite + React 19 + MUI 9 frontend (plugin + web demo)
 │  ├─ src/
 │  │  ├─ App.tsx                  # Layout, meter event routing, responsive breakpoints
 │  │  ├─ components/
@@ -252,10 +252,10 @@ ZeroComp/
 │  │  │  ├─ VUMeter.tsx           # Peak / RMS / Momentary meters
 │  │  │  ├─ WebTransportBar.tsx   # Web-demo only: play / pause / seek / loop / bypass / file upload
 │  │  │  └─ ...
-│  │  ├─ bridge/juce.ts           # Plugin: juce-framework-frontend-mirror wrapper
+│  │  ├─ bridge/juce.ts           # Plugin: @juce-framework/webview wrapper
 │  │  ├─ bridge/web/              # Web demo: Vite alias targets
 │  │  │  ├─ WebAudioEngine.ts     # AudioContext + worklet bridge
-│  │  │  ├─ juce-shim.ts          # Parameter-state drop-in for the frontend-mirror API
+│  │  │  ├─ juce-shim.ts          # Parameter-state drop-in for the @juce-framework/webview API
 │  │  │  └─ ...
 │  │  └─ hooks/useJuceParam.ts    # Reactive APVTS subscription (useSyncExternalStore)
 │  ├─ public-web/                 # Web-demo static assets (WASM, worklet, sample.mp3)

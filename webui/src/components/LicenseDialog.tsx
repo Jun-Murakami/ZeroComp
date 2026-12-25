@@ -94,7 +94,7 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
           <Typography variant='h6' sx={{ fontWeight: 700, letterSpacing: 0.3, fontSize: '1.25rem' }}>
             ZeroComp
           </Typography>
-          <Typography variant='caption' color='text.secondary' sx={{ fontSize: '0.72rem' }}>
+          <Typography variant='caption' color='textSecondary' sx={{ fontSize: '0.72rem' }}>
             v{DISPLAY_VERSION}
           </Typography>
           <Typography variant='body2' sx={{ mt: 0.5, fontSize: '0.80rem' }}>
@@ -107,10 +107,10 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
               Jun Murakami
             </MuiLink>
           </Typography>
-          <Typography variant='body2' color='text.secondary' sx={{ fontSize: '0.78rem' }}>
+          <Typography variant='body2' color='textSecondary' sx={{ fontSize: '0.78rem' }}>
             Made with JUCE
           </Typography>
-          <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mt: 0.75, fontSize: '0.70rem' }}>
+          <Typography variant='caption' color='textSecondary' sx={{ display: 'block', mt: 0.75, fontSize: '0.70rem' }}>
             Licensed under{' '}
             <MuiLink
               href='https://www.gnu.org/licenses/agpl-3.0.html'
@@ -128,7 +128,7 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
               Source on GitHub
             </MuiLink>
           </Typography>
-          <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mt: 0.5, fontSize: '0.66rem', lineHeight: 1.35, fontStyle: 'italic', maxWidth: 480, mx: 'auto' }}>
+          <Typography variant='caption' color='textSecondary' sx={{ display: 'block', mt: 0.5, fontSize: '0.66rem', lineHeight: 1.35, fontStyle: 'italic', maxWidth: 480, mx: 'auto' }}>
             This program is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
           </Typography>
         </Box>
@@ -153,7 +153,7 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
               >
                 {lib.name}
               </MuiLink>
-              <Typography variant='caption' color='text.secondary' sx={{ fontSize: '0.70rem' }}>
+              <Typography variant='caption' color='textSecondary' sx={{ fontSize: '0.70rem' }}>
                 {lib.license}
               </Typography>
             </Box>
@@ -192,8 +192,8 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
               {rows.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={4}>
-                    <Typography variant='body2' color='text.secondary' sx={{ fontSize: '0.78rem' }}>
-                      ライセンス情報は未生成です。ビルド時に自動生成されます。
+                    <Typography variant='body2' color='textSecondary' sx={{ fontSize: '0.78rem' }}>
+                      No license information yet. It is generated when the plugin is built.
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -204,7 +204,7 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
                       <Typography variant='body2' sx={{ fontWeight: 600, fontSize: '0.78rem' }}>
                         {r.name}
                       </Typography>
-                      <Typography variant='caption' color='text.secondary' sx={{ fontSize: '0.68rem' }}>
+                      <Typography variant='caption' color='textSecondary' sx={{ fontSize: '0.68rem' }}>
                         {r.version}
                       </Typography>
                     </TableCell>
@@ -220,7 +220,7 @@ export const LicenseDialog: React.FC<LicenseDialogProps> = ({ open, onClose }) =
                           {r.repository}
                         </MuiLink>
                       ) : (
-                        <Typography variant='caption' color='text.secondary'>
+                        <Typography variant='caption' color='textSecondary'>
                           -
                         </Typography>
                       )}

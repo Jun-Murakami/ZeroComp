@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Jun Murakami
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { getComboBoxState, getSliderState, getToggleState } from 'juce-framework-frontend-mirror';
+import { getComboBoxState, getSliderState, getToggleState } from '@juce-framework/webview';
 
 //
 // JUCE パラメータ (APVTS) のリアクティブ購読フック。
@@ -58,7 +58,7 @@ export function useJuceSliderValue(parameterId: string): {
     (t: number) => {
       if (!state) return;
       state.setNormalisedValue(t);
-      state.valueChangedEvent.callListeners(undefined);
+      state.valueChangedEvent.callListeners();
     },
     [state],
   );
@@ -68,7 +68,7 @@ export function useJuceSliderValue(parameterId: string): {
       const clamped = Math.max(min, Math.min(max, v));
       const norm = (clamped - min) / (max - min);
       state.setNormalisedValue(Math.max(0, Math.min(1, norm)));
-      state.valueChangedEvent.callListeners(undefined);
+      state.valueChangedEvent.callListeners();
     },
     [state],
   );
@@ -102,7 +102,7 @@ export function useJuceToggleValue(parameterId: string, defaultValue = false): {
     (v: boolean) => {
       if (!state) return;
       state.setValue(v);
-      state.valueChangedEvent.callListeners(undefined);
+      state.valueChangedEvent.callListeners();
     },
     [state],
   );
@@ -135,7 +135,7 @@ export function useJuceComboBoxIndex(parameterId: string): {
     (i: number) => {
       if (!state) return;
       state.setChoiceIndex(i);
-      state.valueChangedEvent.callListeners(undefined);
+      state.valueChangedEvent.callListeners();
     },
     [state],
   );

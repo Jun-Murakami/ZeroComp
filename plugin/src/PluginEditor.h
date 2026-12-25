@@ -5,6 +5,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
+#include "util/WebViewStartupMonitor.h"
 #include <optional>
 
 class ZeroCompAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -25,6 +26,15 @@ public:
 
 private:
     void timerCallback() override;
+
+    // スマホリモート（JmRemote）: Remote ボタンの表示と、スマホの Identify による枠の点滅。
+    void updateRemoteUi();
+    static juce::var remoteInfoToVar(const ZeroCompAudioProcessor::RemoteInfo& info);
+    int remoteStatusTick { 0 };
+    // WebUI が Remote の状態を一度でも問い合わせたら true（それまでは Identify の点滅を取っておく。
+    //  Identify で DAW がこの画面を開いた直後は、まだページの読み込み中で合図が届かないため）
+    bool remoteUiReady { false };
+    ZeroCompAudioProcessor::RemoteInfo lastRemoteInfo;
 
     using Resource = juce::WebBrowserComponent::Resource;
     std::optional<Resource> getResource(const juce::String& url) const;
@@ -76,6 +86,9 @@ private:
         void webViewDestructed(juce::WebBrowserComponent*) override  { constructed.store(false, std::memory_order_release); }
         bool isConstructed() const { return constructed.load(std::memory_order_acquire); }
     } webViewLifetimeGuard;
+
+    // UI が出ないときに原因と対処を表示する。webView の破棄中にも getResource() から使うので手前に置く。
+    std::unique_ptr<wvdiag::WebViewStartupMonitor> startupMonitor;
 
     juce::WebBrowserComponent webView;
 

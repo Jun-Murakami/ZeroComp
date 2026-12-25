@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Jun Murakami
-// juce-framework-frontend-mirrorから必要な関数をインポート
+// @juce-framework/webviewから必要な関数をインポート
 import {
   getNativeFunction,
   getSliderState,
   getToggleState,
-} from 'juce-framework-frontend-mirror';
+} from '@juce-framework/webview';
 
 class JuceBridgeManager {
   private initialized = false;

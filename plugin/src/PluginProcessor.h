@@ -6,12 +6,17 @@
 #include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
 #include <atomic>
+#include <memory>
 #include <vector>
 
 #include "ParameterIDs.h"
 #include "dsp/Compressor.h"
 #include "dsp/DetectorFilter.h"
 #include "dsp/MomentaryProcessor.h"
+
+#if ZEROCOMP_ENABLE_REMOTE
+ #include "remote/ZeroCompRemote.h"
+#endif
 
 class ZeroCompAudioProcessor : public juce::AudioProcessor
 {
@@ -40,6 +45,7 @@ public:
     void changeProgramName(int, const juce::String&) override;
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
+    void updateTrackProperties(const TrackProperties& properties) override;
 
     juce::AudioProcessorValueTreeState& getState() { return parameters; }
 
@@ -83,7 +89,71 @@ public:
     //  prepare で maxBlockSize ぶん事前確保、processBlock 中は追加 alloc しない。
     std::vector<float> waveformGainScratch;
 
+    // ---- スマホリモート用の 2 本目の slice 読み口 ----
+    //  waveformFifo は Editor が読むと空になるので、リモート（JmRemote）には別の FIFO で同じ slice を渡す。
+    //  audio thread はリモートがメーターを受信している間だけ書く。バッファは生成時に確保する。
+    //  どちらもメッセージスレッドから呼ぶ。
+    void setRemoteWaveformEnabled(bool enabled) noexcept;
+    /// 溜まった slice を古い順に最大 maxSlices 個読む（peak はリニア振幅、grDb は 0 以上の dB）。
+    ///  溜まりすぎていたら古い分を捨てて、表示が遅れないようにする。読んだ個数を返す
+    int readRemoteWaveform(float* peaks, float* grDbs, int maxSlices) noexcept;
+
+    // ================= 共有メータースナップショット =================
+    //  inPeakAccum* / inRmsAccum* / minGainAccum は「読むたびに減衰を進める」区間最大なので、
+    //  読み手（Editor とスマホリモート）が増えても減衰の速さが変わらないよう、Processor の 60Hz
+    //  タイマーだけが読み、結果を全員で共有する。タイマーは読み手がいる間だけ動く
+    //  （acquire / release の参照カウント。メッセージスレッドから呼ぶ）。値はリニア。
+    struct MeterSnapshot
+    {
+        float inPeakL = 0.0f, inPeakR = 0.0f, outPeakL = 0.0f, outPeakR = 0.0f;
+        float inRmsL = 0.0f, inRmsR = 0.0f, outRmsL = 0.0f, outRmsR = 0.0f;
+        float minGainLin = 1.0f;
+    };
+    void acquireMeterSnapshot();
+    void releaseMeterSnapshot();
+    MeterSnapshot getMeterSnapshot() const noexcept;
+
+    // スマホリモート（JmRemote）。リモート機能なしのビルドでも Editor が同じ API で扱えるようにする。
+    struct RemoteInfo
+    {
+        bool available = false; // このビルドにリモート機能が入っているか（ZEROCOMP_ENABLE_REMOTE）
+        bool enabled = false;   // 利用者が OFF にしていない（JmRemote Hub が動いていれば自動でつながる）
+        bool running = false;   // ハブを見つけて接続処理が動いている
+        bool connected = false; // ハブに登録済み
+        juce::String status { "Off" };
+    };
+    RemoteInfo getRemoteInfo() const;
+    // Editor の Remote ボタン（メッセージスレッド）
+    void setRemoteEnabled(bool enabled);
+    // スマホで Identify が押されたら一度だけ true（Editor が枠を点滅させる）
+    bool consumeRemoteIdentifyRequest();
+#if ZEROCOMP_ENABLE_REMOTE
+    // スマホの Identify でエディタが閉じていたら、DAW に開くよう頼む（VST3。CLAP は接続部品が直接頼む）
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override;
+#endif
+    // JmRemote Hub が動いているか（ユーザー専用の hub.json を読むだけ）。Remote ボタンを押したときに使う
+    bool isRemoteHubRunning() const;
+
 private:
+    // スマホリモート用 slice FIFO（setRemoteWaveformEnabled / readRemoteWaveform）
+    juce::AbstractFifo remoteWaveformFifo{ kWaveformFifoSize };
+    std::vector<float> remoteWaveformPeakBuffer    = std::vector<float>(kWaveformFifoSize, 0.0f);
+    std::vector<float> remoteWaveformMinGainBuffer = std::vector<float>(kWaveformFifoSize, 1.0f);
+    std::atomic<bool> remoteWaveformEnabled{ false };
+
+    // 共有メータースナップショット（acquireMeterSnapshot 参照）
+    void updateMeterSnapshot();
+    int meterSnapshotUsers = 0; // メッセージスレッド専用
+    std::atomic<float> snapInPeakL{ 0.0f }, snapInPeakR{ 0.0f }, snapOutPeakL{ 0.0f }, snapOutPeakR{ 0.0f };
+    std::atomic<float> snapInRmsL{ 0.0f }, snapInRmsR{ 0.0f }, snapOutRmsL{ 0.0f }, snapOutRmsR{ 0.0f };
+    std::atomic<float> snapMinGain{ 1.0f };
+    juce::TimedCallback meterSnapshotTimer{ [this] { updateMeterSnapshot(); } };
+
+#if ZEROCOMP_ENABLE_REMOTE
+    // 最後に宣言し、デストラクタの最初に破棄する（通信スレッドを止めてから他のメンバーが消えるように）
+    std::unique_ptr<jmremote::JuceRemoteSession> remote;
+#endif
+
     juce::AudioProcessorValueTreeState parameters;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
