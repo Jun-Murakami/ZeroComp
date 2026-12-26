@@ -51,7 +51,7 @@ You only need to do this once. Logic Pro does not need this step.
 
 ## Remote control from your phone
 
-ZeroComp 1.5.0 and later can be controlled from a phone or tablet on the same Wi-Fi, with nothing to install on the phone. Install **JmRemote Hub** on the computer that runs your DAW and pair your phone with a QR code. We recommend adding the page to your phone's Home Screen, so that you can open it with one tap. See [JmRemote](https://github.com/Jun-Murakami/JmRemote#readme) for the setup.
+ZeroComp 1.5.0 and later can be controlled from a phone or tablet on the same Wi-Fi, with nothing to install on the phone. Install **JmRemote Hub** on the computer that runs your DAW and pair your phone with a QR code. We recommend adding the page to your phone's Home Screen, so that you can open it with one tap. See [JmRemote Hub](https://jun-murakami.web.app/apps/remotehub) for the setup.
 
 ## Requirements
 
