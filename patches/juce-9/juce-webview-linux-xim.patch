@@ -1,0 +1,81 @@
+diff --git a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+index fd29852f70..76a7a69a62 100644
+--- a/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
++++ b/modules/juce_gui_extra/native/juce_WebBrowserComponent_linux.cpp
+@@ -222,6 +222,18 @@ public:
+     JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_main_quit, juce_gtk_main_quit,
+                                          (), void)
+ 
++    JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_im_multicontext_new, juce_gtk_im_multicontext_new,
++                                         (), GtkIMContext*)
++
++    JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_im_multicontext_get_context_id, juce_gtk_im_multicontext_get_context_id,
++                                         (GtkIMMulticontext*), const char*)
++
++    JUCE_GENERATE_FUNCTION_WITH_DEFAULT (gtk_im_context_reset, juce_gtk_im_context_reset,
++                                         (GtkIMContext*), void)
++
++    JUCE_GENERATE_FUNCTION_WITH_DEFAULT (webkit_web_view_set_input_method_context, juce_webkit_web_view_set_input_method_context,
++                                         (WebKitWebView*, WebKitInputMethodContext*), void)
++
+     JUCE_GENERATE_FUNCTION_WITH_DEFAULT (g_unix_fd_add, juce_g_unix_fd_add,
+                                          (gint, GIOCondition, GUnixFDSourceFunc, gpointer), guint)
+ 
+@@ -357,6 +369,10 @@ private:
+     //==============================================================================
+     bool loadWebkitSymbols()
+     {
++        // MixCompare patch: optional, only WebKitGTK 2.28 and later have it. The default does nothing.
++        loadSymbols (webkitLib,
++                     makeSymbolBinding (juce_webkit_web_view_set_input_method_context, "webkit_web_view_set_input_method_context"));
++
+         return loadSymbols (webkitLib,
+                             makeSymbolBinding (juce_webkit_settings_new,                                         "webkit_settings_new"),
+                             makeSymbolBinding (juce_webkit_settings_set_hardware_acceleration_policy,            "webkit_settings_set_hardware_acceleration_policy"),
+@@ -409,6 +425,9 @@ private:
+                             makeSymbolBinding (juce_gtk_plug_get_id,                      "gtk_plug_get_id"),
+                             makeSymbolBinding (juce_gtk_main,                             "gtk_main"),
+                             makeSymbolBinding (juce_gtk_main_quit,                        "gtk_main_quit"),
++                            makeSymbolBinding (juce_gtk_im_multicontext_new,              "gtk_im_multicontext_new"),
++                            makeSymbolBinding (juce_gtk_im_multicontext_get_context_id,   "gtk_im_multicontext_get_context_id"),
++                            makeSymbolBinding (juce_gtk_im_context_reset,                 "gtk_im_context_reset"),
+                             makeSymbolBinding (juce_g_unix_fd_add,                        "g_unix_fd_add"),
+                             makeSymbolBinding (juce_g_object_ref,                         "g_object_ref"),
+                             makeSymbolBinding (juce_g_object_unref,                       "g_object_unref"),
+@@ -854,6 +873,13 @@ public:
+         auto* webviewWidget = WebKitSymbols::getInstance()->juce_webkit_web_view_new_with_settings (settings);
+         webview = (WebKitWebView*) webviewWidget;
+ 
++        // MixCompare patch: without an input method of its own (IBus, Fcitx), GTK uses XIM in Japanese, Korean,
++        // Chinese and Thai locales. As soon as a text field gets the focus, XIM gives the web view an X11 window of
++        // its own. WebKitGTK up to 2.52 (2.54.5 is fine) keeps drawing into the window below it, so the page looks
++        // frozen from the first click into a text field until the editor is reopened. Do without XIM.
++        if (gtkUsesXim())
++            wk.juce_webkit_web_view_set_input_method_context (webview, nullptr);
++
+         if (! initialisationData->nativeZoomGestureEnabled)
+         {
+             // Enable touchpad gesture events on the webview widget
+@@ -1326,6 +1352,22 @@ private:
+         owner.onLoadChanged (loadEvent);
+     }
+ 
++    static bool gtkUsesXim()
++    {
++        auto& wk = *WebKitSymbols::getInstance();
++        auto* context = wk.juce_gtk_im_multicontext_new();
++
++        if (context == nullptr)
++            return false;
++
++        // GTK only chooses when it needs the context, and resetting it is the simplest use.
++        wk.juce_gtk_im_context_reset (context);
++        const auto* chosen = wk.juce_gtk_im_multicontext_get_context_id ((GtkIMMulticontext*) context);
++        const auto isXim = chosen != nullptr && std::strcmp (chosen, "xim") == 0;
++        wk.juce_g_object_unref (context);
++        return isXim;
++    }
++
+     static void loadFailedCallback (WebKitWebView*,
+                                     WebKitLoadEvent /*loadEvent*/,
+                                     gchar*          /*failing_uri*/,

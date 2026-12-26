@@ -1,0 +1,19 @@
+diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+index c216d9e5f5..5cab0e43ba 100644
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+@@ -207,6 +207,14 @@ public:
+             if (it != hostRunLoops.end())
+                 hostRunLoops.erase (it);
+         });
++
++        // MixCompare patch: some hosts (such as Carla) only offer a run loop while an editor is open. Attaching to it
++        // stopped our own message thread, so without the last run loop nothing would dispatch messages any more:
++        // timers and async updates (parameter changes that don't come from the editor, for example) stood still
++        // until the next editor. Go back to our own thread, as before the first editor.
++        if (hostRunLoops.empty() && ! messageThread->isRunning())
++            hostMessageThreadState.setStateWithAction (HostMessageThreadAttached::no,
++                                                       [this]() { messageThread->start(); });
+     }
+ 
+     /* Asserts if it can be established that the calling thread is different from the host's message

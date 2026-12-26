@@ -22,6 +22,10 @@
 #   版番号で決まる（マスターの ../JuceMasterPatches も同じ分け方）。JUCE 9 では soname が不要
 #   （9.0.3 以降は本家が版付きの .so 名で開く）、utf8 に束ねていた LV2 の修正は juce-lv2-linux-scale に分けた。
 #   JUCE 9 だけの juce-lv2-linux-embedded-size: 埋め込み窓に付く固定サイズのヒントを外す（Ardour の LV2 で窓を広げられない）。
+#   JUCE 9 だけの juce-webview-linux-xim: GTK が XIM を選ぶ環境（日本語・韓国語・中国語・タイ語で、IBus / Fcitx の GTK 用の部品がない
+#   とき）では、WebView の入力方式を使わない。XIM だと、数値欄をクリックした時点で画面の更新が止まる（WebKitGTK 2.52 まで）。
+#   JUCE 9 だけの juce-vst3-linux-message-thread: 画面を開いている間だけ実行ループを貸すホスト（Carla など）で、画面を閉じた後に
+#   JUCE のメッセージ処理が止まったままになるのを直す（スマホからの操作が届かなくなっていた）。
 #
 # 適用パッチ（JUCE 8 の JUCE_PATCH_NAMES の順）:
 #   1) juce-webview-linux-utf8.patch  : Linux WebView の非ASCII文字化け修正（＋LV2 HiDPI）
@@ -62,7 +66,9 @@ if(JUCE_PATCH_JUCE_MAJOR GREATER_EQUAL 9)
         "juce-webview-linux-utf8.patch"
         "juce-webview-linux-ldpath.patch"
         "juce-webview-linux-childlog.patch"
-        "juce-webview-linux-focus.patch")
+        "juce-webview-linux-focus.patch"
+        "juce-webview-linux-xim.patch"
+        "juce-vst3-linux-message-thread.patch")
 else()
     set(JUCE_PATCH_SUBDIR "")
     set(JUCE_PATCH_NAMES
