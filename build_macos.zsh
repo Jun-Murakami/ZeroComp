@@ -274,7 +274,8 @@ rm -rf "${BUILD_DIR}/JUCE/tools"
 cmake --fresh -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
     -G Xcode \
     -DCMAKE_BUILD_TYPE="${CONFIGURATION}" \
-    -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+    -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+    -DZEROCOMP_COPY_PLUGIN_AFTER_BUILD=OFF
 
 echo_step "Executing build..."
 if [[ ${BUILD_AAX} -eq 1 ]]; then

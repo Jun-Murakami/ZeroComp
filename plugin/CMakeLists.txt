@@ -48,6 +48,11 @@ if(UNIX AND NOT APPLE)
     list(APPEND ZEROCOMP_FORMATS LV2)
 endif()
 
+# ビルドした VST3 / AU / CLAP などを、このユーザーのプラグインフォルダへコピーする（DAW ですぐ試すため）。
+# macOS の配布ビルド（build_macos.zsh）は OFF にする。~/Library に残った署名なしの CLAP があると、
+# REAPER では /Library のインストール版の CLAP まで使えなくなる。
+option(ZEROCOMP_COPY_PLUGIN_AFTER_BUILD "Copy the built plugins to the user's plug-in folders" ON)
+
 # プラグイン定義（JUCE v8）
 juce_add_plugin(ZeroComp
     VERSION ${PROJECT_VERSION}
@@ -66,7 +71,7 @@ juce_add_plugin(ZeroComp
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${ZEROCOMP_COPY_PLUGIN_AFTER_BUILD}
     ${ICON_ARGS}
 
     # WebView 利用
