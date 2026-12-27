@@ -49,6 +49,8 @@ Thumbs.db
 
 # Development only
 .claude/
+.agents/
+.codex/
 .serena/
 .cursor/
 .vscode/
