@@ -1,8 +1,47 @@
 diff --git a/src/wrapper/clap-juce-wrapper.cpp b/src/wrapper/clap-juce-wrapper.cpp
-index fda2a3b..00f187c 100644
+index fda2a3b..50f50c0 100644
 --- a/src/wrapper/clap-juce-wrapper.cpp
 +++ b/src/wrapper/clap-juce-wrapper.cpp
-@@ -2106,7 +2106,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -1901,13 +1901,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+         }
+     }
+ 
++    bool isBypassParameter(clap_id paramId)
++    {
++        auto pbi = paramPtrByClapID.find(paramId);
++        return pbi != paramPtrByClapID.end() && pbi->second.processorParam != nullptr &&
++               pbi->second.processorParam == processor->getBypassParameter();
++    }
++
+     void pushUIQueueToOutputEvents(const clap_output_events_t *ov)
+     {
++        bypassSentToHost = false;
+         auto pc = ParamChange();
+         while (uiParamChangeQ.pop(pc))
+         {
+             if (pc.type == CLAP_EVENT_PARAM_VALUE)
+             {
++                // JuceMasterPatches: see bypassSentToHost
++                if (isBypassParameter(pc.id))
++                {
++                    bypassSentToHost = true;
++                    paramSetValueAndNotifyIfChanged(*findVariantByParamId(pc.id), pc.newval);
++                }
++
+                 auto evt = clap_event_param_value();
+                 evt.header.size = sizeof(clap_event_param_value);
+                 evt.header.type = (uint16_t)CLAP_EVENT_PARAM_VALUE;
+@@ -1992,6 +2007,9 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+         case CLAP_EVENT_PARAM_VALUE:
+         {
+             auto paramEvent = reinterpret_cast<const clap_event_param_value *>(event);
++            // JuceMasterPatches: see bypassSentToHost
++            if (bypassSentToHost && isBypassParameter(paramEvent->param_id))
++                break;
+             handleParameterChangeEvent(paramEvent);
+         }
+         break;
+@@ -2106,7 +2124,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
                      std::make_unique<EditorHostContext>(host, clapWrapper.clapIDByParamPtr);
                  editor->setHostContext(editorHostContext.get());
  #endif
@@ -16,7 +55,7 @@ index fda2a3b..00f187c 100644
                  editor->setScaleFactor(clapWrapper.guiScaleFactor);
  #endif
  
-@@ -2136,9 +2141,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2136,9 +2159,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
              return {};
          }
  
@@ -46,7 +85,7 @@ index fda2a3b..00f187c 100644
              if (juce::isWithin(desktopScale, 1.0f, 1.0e-3f))
                  return pluginRect;
  
-@@ -2152,12 +2176,17 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2152,12 +2194,17 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          {
              if (editor != nullptr)
              {
@@ -67,7 +106,7 @@ index fda2a3b..00f187c 100644
                  }
  
                  setBounds(editorBounds.withPosition(0, 0));
-@@ -2173,7 +2202,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2173,7 +2220,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
                  {
                      const juce::ScopedValueSetter<bool> resizingChildSetter{resizingChild, true};
  
@@ -80,7 +119,7 @@ index fda2a3b..00f187c 100644
                      editor->setBounds(prevEditorBounds.withPosition(0, 0));
                  }
  
-@@ -2387,15 +2421,27 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2387,15 +2439,27 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
  
      bool guiSetSize(uint32_t width, uint32_t height) noexcept override
      {
@@ -110,7 +149,7 @@ index fda2a3b..00f187c 100644
          return true;
      }
  
-@@ -2404,7 +2450,14 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2404,7 +2468,14 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          const juce::MessageManagerLock mmLock;
          if (editorWrapper != nullptr && editorWrapper->editor != nullptr)
          {
@@ -125,7 +164,7 @@ index fda2a3b..00f187c 100644
              *width = (uint32_t)b.getWidth();
              *height = (uint32_t)b.getHeight();
              return true;
-@@ -2529,19 +2582,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2529,19 +2600,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          const juce::MessageManagerLock mmLock;
          editorWrapper->setVisible(false);
          editorWrapper->addToDesktop(0, (void *)window);
@@ -147,7 +186,7 @@ index fda2a3b..00f187c 100644
          auto *display = juce::XWindowSystem::getInstance()->getDisplay();
          juce::X11Symbols::getInstance()->xReparentWindow(
              display, (Window)editorWrapper->getWindowHandle(), window, 0, 0);
-@@ -2556,19 +2598,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2556,19 +2616,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          editorWrapper->setVisible(false);
          editorWrapper->setTopLeftPosition(0, 0);
          editorWrapper->addToDesktop(0, (void *)window);
@@ -169,3 +208,16 @@ index fda2a3b..00f187c 100644
          editorWrapper->setVisible(true);
          return true;
      }
+@@ -2584,6 +2633,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+     };
+     PushPopQ<ParamChange, 4096 * 16> uiParamChangeQ;
+ 
++    // JuceMasterPatches: the plugin's own change of the bypass parameter goes to the host in this process() / flush() call.
++    // REAPER keeps the parameter equal to its own bypass button: when it sees the new value before it has been told, it sends
++    // the old one back in the same call. That undid the change, and since REAPER then bypassed the plugin itself, the two
++    // stayed different. What the host is being told now is newer, so the parameter keeps that value.
++    bool bypassSentToHost{false};
++
+     struct ParamListenerCall
+     {
+         juce::AudioProcessorParameter *parameter = nullptr;

@@ -2,11 +2,13 @@
 # ------------------------------------------------------------------------------
 # JUCE 9 が CLAP を正式対応するまでの暫定運用。
 # clap-juce-extensions（submodule）への修正パッチ（ファイル名は歴史的に windows-dpi だが、
-# 現在は次の2つを束ねる）を configure のたびに冪等適用する。
+# 現在は次の3つを束ねる）を configure のたびに冪等適用する。
 #   1) Windows DPI 二重スケール修正（setScaleFactor を掛けずピアスケール一本化）
 #   2) guiSetSize の Linux ゲート解除（Linux では枠リサイズを無効化＝guiCanResize=false に
 #      するが、自前 WebUI ハンドルの request_resize 往復で来る set_size は honor させるため、
 #      Linux のみ editor->isResizable() ゲートをスキップする）
+#   3) バイパスの打ち消し防止（REAPER は、プラグインが BYPASS を変えた直後のブロックで変更前の値を送り返す。
+#      スマホで ON にしたバイパスがときどき OFF に戻り、REAPER だけがバイパス中になっていた）
 #
 # 重要 — なぜ submodule の git（checkout/apply）を「適用」に使わないか（ApplyJucePatch.cmake と同方針）:
 #   (a) gitfile の解決: コンテナ内でも相対 gitdir は解決できるが、
