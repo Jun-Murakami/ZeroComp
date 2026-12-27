@@ -243,6 +243,7 @@ TEST_CASE("The block size does not change the sound", "[processor][audio]")
         const auto processor = makeProcessor();
         randomiseParameters(*processor, 11);
         product::prepareForRendering(*processor);
+        setParameter(*processor, "BYPASS", 0.0f);
         return prepareAndRender(*processor, noise(-6.0, 12000, processor->getMainBusNumInputChannels()), 48000.0, blockSize);
     };
     const auto reference = renderWith(480);
@@ -259,11 +260,101 @@ TEST_CASE("The sound recovers from NaN and infinity in the input", "[processor][
     if (! product::kSanitisesInput)
         SKIP("the input goes straight to the output in this product");
 
+    for (const float bypass : { 0.0f, 1.0f })
+    {
+        INFO("BYPASS " << bypass);
+        const auto processor = makeProcessor();
+        auto input = noise(-12.0, 48000, processor->getMainBusNumInputChannels());
+        input.setSample(0, 1000, std::numeric_limits<float>::quiet_NaN());
+        input.setSample(input.getNumChannels() - 1, 2000, std::numeric_limits<float>::infinity());
+        input.setSample(0, 3000, -std::numeric_limits<float>::infinity());
+        randomiseParameters(*processor, 5);
+        setParameter(*processor, "BYPASS", bypass);
+        CHECK(allFinite(prepareAndRender(*processor, input, 48000.0)));
+    }
+}
+
+// ---- バイパス ----
+
+namespace
+{
+const juce::String kBypass { "BYPASS" };
+
+Buffer slice(const Buffer& source, int start, int numSamples)
+{
+    Buffer part(source.getNumChannels(), numSamples);
+    for (int ch = 0; ch < source.getNumChannels(); ++ch)
+        part.copyFrom(ch, 0, source, ch, start, numSamples);
+    return part;
+}
+
+// どのサンプルも a と b の間にあるか（float の丸めの分だけ許す。a か b が大きいほど丸めも大きい）
+bool liesBetween(const Buffer& sound, const Buffer& a, const Buffer& b)
+{
+    for (int ch = 0; ch < sound.getNumChannels(); ++ch)
+        for (int i = 0; i < sound.getNumSamples(); ++i)
+        {
+            const float x = a.getSample(ch, i), y = b.getSample(ch, i), s = sound.getSample(ch, i);
+            const float rounding = 1.0e-6f * std::max({ 1.0f, std::abs(x), std::abs(y) });
+            if (s < std::min(x, y) - rounding || s > std::max(x, y) + rounding)
+                return false;
+        }
+    return true;
+}
+} // namespace
+
+// DAW のバイパスとスマホのバイパスボタンが、同じパラメータを動かすこと
+TEST_CASE("The host's bypass is the BYPASS parameter", "[processor][bypass]")
+{
     const auto processor = makeProcessor();
-    auto input = noise(-12.0, 48000, processor->getMainBusNumInputChannels());
-    input.setSample(0, 1000, std::numeric_limits<float>::quiet_NaN());
-    input.setSample(input.getNumChannels() - 1, 2000, std::numeric_limits<float>::infinity());
-    input.setSample(0, 3000, -std::numeric_limits<float>::infinity());
-    randomiseParameters(*processor, 5);
-    CHECK(allFinite(prepareAndRender(*processor, input, 48000.0)));
+    CHECK(processor->getBypassParameter() == &parameter(*processor, kBypass));
+    CHECK(getParameter(*processor, kBypass) == 0.0f);
+}
+
+TEST_CASE("Bypassed, the input comes out untouched", "[processor][bypass]")
+{
+    for (int seed = 1; seed <= 10; ++seed)
+    {
+        const auto processor = makeProcessor();
+        randomiseParameters(*processor, seed);
+        setParameter(*processor, kBypass, 1.0f);
+        const auto input = noise(-3.0, 24000, processor->getMainBusNumInputChannels());
+        INFO("seed " << seed);
+        CHECK(identical(prepareAndRender(*processor, input, 48000.0), input));
+        CHECK(identical(render(*processor, input, 4096), input)); // 約束（512）より長いブロック
+    }
+}
+
+// 切り替えの間は 2 つの音の中間だけが出て（プチッと鳴らない）、外したあとは、ずっと動いていたのと同じ音に戻ること
+TEST_CASE("Switching the bypass fades, and the sound comes back as if it had never been bypassed", "[processor][bypass]")
+{
+    constexpr int kFade = 480; // 10 ms
+    for (int seed = 1; seed <= 10; ++seed)
+    {
+        INFO("seed " << seed);
+        const auto make = [seed]
+        {
+            auto processor = makeProcessor();
+            randomiseParameters(*processor, seed);
+            product::prepareForRendering(*processor);
+            setParameter(*processor, kBypass, 0.0f);
+            return processor;
+        };
+        const auto reference = make();
+        const auto input = noise(-6.0, 48000, reference->getMainBusNumInputChannels());
+        const auto processed = prepareAndRender(*reference, input, 48000.0, 480);
+
+        const auto processor = make();
+        CHECK(identical(prepareAndRender(*processor, slice(input, 0, 9600), 48000.0, 480), slice(processed, 0, 9600)));
+
+        setParameter(*processor, kBypass, 1.0f);
+        const auto bypassed = render(*processor, slice(input, 9600, 14400), 480);
+        CHECK(liesBetween(slice(bypassed, 0, kFade), slice(input, 9600, kFade), slice(processed, 9600, kFade)));
+        CHECK(identical(slice(bypassed, kFade, 14400 - kFade), slice(input, 9600 + kFade, 14400 - kFade)));
+
+        setParameter(*processor, kBypass, 0.0f);
+        const auto back = render(*processor, slice(input, 24000, 24000), 480);
+        CHECK(liesBetween(slice(back, 0, kFade), slice(input, 24000, kFade), slice(processed, 24000, kFade)));
+        CHECK(identical(slice(back, kFade, 24000 - kFade), slice(processed, 24000 + kFade, 24000 - kFade)));
+    }
 }

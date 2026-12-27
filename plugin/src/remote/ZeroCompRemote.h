@@ -18,7 +18,8 @@ namespace zc::remote
 
     // pluginType "zerocomp":
     //  - パラメータ: THRESHOLD / RATIO / KNEE_DB / ATTACK_MS / RELEASE_MS / OUTPUT_GAIN / AUTO_MAKEUP /
-    //    SIDECHAIN / SC_HPF_HZ / SC_HPF_SLOPE / SC_LPF_HZ / SC_LPF_SLOPE / MODE / METERING_MODE / DISPLAY_MODE
+    //    SIDECHAIN / SC_HPF_HZ / SC_HPF_SLOPE / SC_LPF_HZ / SC_LPF_SLOPE / MODE / METERING_MODE / DISPLAY_MODE /
+    //    BYPASS
     //  - メーター（Editor と同じ共有スナップショット）:
     //      inPeakL, inPeakR, outPeakL, outPeakR, inRmsL, inRmsR, outRmsL, outRmsR（dBFS、下限 -60）
     //      inMomentary, outMomentary（LKFS）、grDb（0 以上の dB）

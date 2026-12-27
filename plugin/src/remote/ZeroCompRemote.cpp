@@ -58,6 +58,7 @@ namespace zc::remote
             zc::id::MODE.getParamID().toStdString(),
             zc::id::METERING_MODE.getParamID().toStdString(),
             zc::id::DISPLAY_MODE.getParamID().toStdString(),
+            zc::id::BYPASS.getParamID().toStdString(),
         };
         product.meterLayout.levelFields = levelFields();
         product.meterLayout.spectrumBins = 0;

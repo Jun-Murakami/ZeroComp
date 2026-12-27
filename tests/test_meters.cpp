@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Jun Murakami
-// ラウドネスの表示値。
+// ラウドネスとゲインリダクションの表示値。
 #include "TestKit.h"
+#include "PluginProcessor.h"
 #include "dsp/MomentaryProcessor.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -47,4 +48,28 @@ TEST_CASE("Momentary loudness follows a loud passage back down", "[meters]")
     momentaryAfter(meter, sine(48000.0, 997.0, 0.0, 48000 * 20));
     CHECK_THAT(momentaryAfter(meter, sine(48000.0, 997.0, -50.0, 48000)), WithinAbs(-50.0, 0.5));
     CHECK(momentaryAfter(meter, silence(48000)) <= -69.0f);
+}
+
+// バイパス中に出る音にはリダクションが掛かっていないので、GR メーターも波形の GR も動かない。出力メーターは実際の音を測る
+TEST_CASE("Bypassed, the meters show no gain reduction", "[meters][bypass]")
+{
+    const auto processor = makeProcessor();
+    auto& plugin = dynamic_cast<ZeroCompAudioProcessor&>(*processor);
+    setParameter(*processor, zc::id::THRESHOLD.getParamID(), -24.0f);
+    setParameter(*processor, zc::id::RATIO.getParamID(), 10.0f);
+    const auto tone = sine(48000.0, 1000.0, -6.0, 48000);
+
+    prepareAndRender(*processor, tone, 48000.0);
+    CHECK(plugin.minGainAccum.load() < 0.5f);
+
+    setParameter(*processor, zc::id::BYPASS.getParamID(), 1.0f);
+    render(*processor, silence(4800), 512); // 切り替えのクロスフェードをやり過ごす
+    plugin.minGainAccum.store(1.0f);
+    plugin.outPeakAccumL.store(0.0f);
+    plugin.waveformFifo.reset();
+    render(*processor, tone, 512);
+    CHECK(plugin.minGainAccum.load() == 1.0f);
+    CHECK_THAT(gainToDb(plugin.outPeakAccumL.load()), WithinAbs(-6.0, 0.01));
+    REQUIRE(plugin.waveformFifo.getNumReady() > 100);
+    CHECK(*std::min_element(plugin.waveformMinGainBuffer.begin() + 1, plugin.waveformMinGainBuffer.begin() + 100) == 1.0f);
 }

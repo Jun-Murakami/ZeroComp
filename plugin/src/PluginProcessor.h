@@ -13,6 +13,7 @@
 #include "dsp/Compressor.h"
 #include "dsp/DetectorFilter.h"
 #include "dsp/MomentaryProcessor.h"
+#include "util/BypassSwitch.h"
 
 #if ZEROCOMP_ENABLE_REMOTE
  #include "remote/ZeroCompRemote.h"
@@ -46,6 +47,8 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
     void updateTrackProperties(const TrackProperties& properties) override;
+    // DAW のバイパスとスマホのバイパスボタンが、同じ BYPASS パラメータを動かすようにする
+    juce::AudioProcessorParameter* getBypassParameter() const override;
 
     juce::AudioProcessorValueTreeState& getState() { return parameters; }
 
@@ -156,6 +159,8 @@ private:
 
     juce::AudioProcessorValueTreeState parameters;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+    audioutil::BypassSwitch bypassSwitch; // audio thread のみ（prepare を除く）
 
     zc::dsp::Compressor compressor;
     // 検出（外部サイドチェイン）信号に掛ける HPF/LPF。SIDECHAIN ON かつ SC バス接続時のみ適用。

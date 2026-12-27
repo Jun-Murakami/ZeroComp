@@ -176,6 +176,7 @@ At 640 px or narrower, the web UI rearranges itself: graph + meters on top, the 
 | `MODE`          | choice               | VCA / Opto / FET / Vari-Mu     | VCA      | Envelope behaviour + post-gain saturation character.                                      |
 | `METERING_MODE` | choice               | Peak / RMS / Momentary         | Peak     | Display mode for IN / OUT meters. Forced to Peak in Waveform view.                         |
 | `DISPLAY_MODE`  | choice               | Metering / Waveform            | Metering | Center-panel visual: transfer curve + meters vs. oscilloscope waveform.                    |
+| `BYPASS`        | bool                 | off / on                       | off      | Same as the host's bypass. The input passes through bit-identical; switching is a 10 ms crossfade. |
 
 ## DSP details
 

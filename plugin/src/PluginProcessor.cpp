@@ -385,6 +385,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout ZeroCompAudioProcessor::crea
         juce::StringArray{ "Metering", "Waveform" },
         0));
 
+    // BYPASS: DAW のバイパスとスマホのバイパスボタン。
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        zc::id::BYPASS,
+        "Bypass",
+        false));
+
     return { params.begin(), params.end() };
 }
 
@@ -400,9 +406,20 @@ void ZeroCompAudioProcessor::setCurrentProgram(int) {}
 const juce::String ZeroCompAudioProcessor::getProgramName(int) { return {}; }
 void ZeroCompAudioProcessor::changeProgramName(int, const juce::String&) {}
 
+juce::AudioProcessorParameter* ZeroCompAudioProcessor::getBypassParameter() const
+{
+    // LV2 では DAW のバイパスが別の口（lv2:enabled）で届き、ここで返したパラメータは毎ブロック上書きされて
+    //  スマホから切り替えられない。返さなければ、DAW のバイパスは JUCE が、スマホのバイパスは processBlock が扱う
+    if (wrapperType == wrapperType_LV2)
+        return nullptr;
+    return parameters.getParameter(zc::id::BYPASS.getParamID());
+}
+
 void ZeroCompAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     compressor.prepare(sampleRate, getTotalNumOutputChannels());
+    bypassSwitch.prepare(sampleRate, getMainBusNumOutputChannels(), samplesPerBlock,
+                         parameters.getRawParameterValue(zc::id::BYPASS.getParamID())->load() > 0.5f);
 
     if (auto* p = parameters.getRawParameterValue(zc::id::THRESHOLD.getParamID()))
         compressor.setThresholdDb(p->load());
@@ -518,6 +535,9 @@ void ZeroCompAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     if (scActive)
         sanitizeBufferFinite(scBuffer, scBuffer.getNumChannels(), numSamples);
 
+    const bool bypassed = parameters.getRawParameterValue(zc::id::BYPASS.getParamID())->load() > 0.5f;
+    bypassSwitch.captureInput(mainBuffer, getMainBusNumInputChannels(), bypassed);
+
     // SC 検出フィルタ（HPF/LPF）を更新し、SC が実際に有効なときだけ検出バッファに in-place 適用する。
     //  出力音声には掛けない（GR 検出ソースだけを帯域制限する）。端の値は DetectorFilter 側でバイパス。
     {
@@ -590,10 +610,16 @@ void ZeroCompAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     //  検出バッファは SC が実際に有効なときだけ渡す。useSidechain を末尾に渡すことで、SC ON でも
     //  未接続のときは compressor 側が無音検出にフォールバックする（= コンプ無し）。
     float* gainPerSample = waveformGainScratch.data();
-    const float minGain = compressor.processBlock(mainBuffer,
-                                                  scActive ? &scBuffer : nullptr,
-                                                  gainPerSample,
-                                                  useSidechain);
+    float minGain = compressor.processBlock(mainBuffer,
+                                            scActive ? &scBuffer : nullptr,
+                                            gainPerSample,
+                                            useSidechain);
+    // バイパス中に出る音には、リダクションが掛かっていない
+    if (bypassed)
+    {
+        minGain = 1.0f;
+        std::fill_n(gainPerSample, numSamples, 1.0f);
+    }
     atomicMinFloat(minGainAccum, minGain);
 
     // 波形表示: 入力ピーク + per-sample gain を slice に流す。
@@ -615,6 +641,8 @@ void ZeroCompAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         for (int ch = 0; ch < numChannels; ++ch)
             mainBuffer.applyGain(ch, 0, numSamples, outGainLin);
     }
+
+    bypassSwitch.apply(mainBuffer);
 
     // --- 出力メータ（Peak + RMS）---
     {

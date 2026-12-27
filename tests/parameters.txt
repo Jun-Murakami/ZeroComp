@@ -13,3 +13,4 @@ AUTO_MAKEUP | Auto Makeup |  | default 0 | 0..1: 0 0 1 1 1 | automatable
 MODE | Mode |  | default 0 | 0..1: 0 1 2 2 3 | automatable | VCA, Opto, FET, Vari-Mu
 METERING_MODE | Metering Mode |  | default 0 | 0..1: 0 0 1 2 2 | automatable | Peak, RMS, Momentary
 DISPLAY_MODE | Display Mode |  | default 0 | 0..1: 0 0 0 1 1 | automatable | Metering, Waveform
+BYPASS | Bypass |  | default 0 | 0..1: 0 0 1 1 1 | automatable

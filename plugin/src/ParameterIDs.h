@@ -48,4 +48,7 @@ namespace zc::id {
     const juce::ParameterID MODE         {"MODE",          1};
     const juce::ParameterID METERING_MODE{"METERING_MODE", 1};
     const juce::ParameterID DISPLAY_MODE {"DISPLAY_MODE",  1};
+    // バイパス（6 製品共通の ID。スマホのバイパスボタンもこの ID を探す）。2 番目の値は AU での並びを決める版で、
+    //  後から足したパラメータは大きくする（既存のパラメータの並びを変えないため）
+    const juce::ParameterID BYPASS       {"BYPASS",        2};
 }  // namespace zc::id

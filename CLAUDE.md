@@ -86,6 +86,7 @@ Giannoulis/Massberg/Reiss 2012 に準拠:
 - `OUTPUT_GAIN`: float, -24..+24 dB, 既定 0
 - `MODE`:        choice [VCA, Opto, FET, Vari-Mu], 既定 VCA
 - `METERING_MODE`: choice [Peak, RMS, Momentary], 既定 Peak
+- `BYPASS`: bool, 既定 false。DAW のバイパスも同じパラメータ（`getBypassParameter`。LV2 だけは nullptr）。処理は続けたまま、`util/BypassSwitch.h` が 10ms のクロスフェードで入力の音に切り替える。GR の表示は 0
 
 ### 動作モード（MODE）
 
