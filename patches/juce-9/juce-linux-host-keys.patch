@@ -1,0 +1,129 @@
+diff --git a/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp b/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
+index 5ad601e..ca8ef2b 100644
+--- a/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
++++ b/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
+@@ -3735,6 +3735,91 @@ void XWindowSystem::handleWindowMessage (LinuxComponentPeer* peer, XEvent& event
+     }
+ }
+ 
++// MixCompare patch: gives a key that the host passed on to the editor, and that nothing in the editor used, back to the host.
++//
++// While the keyboard belongs to the plug-in's part of the window (after a click on the title bar, for example), a host checks
++// whether a key is one of its own shortcuts and passes all others on to the plug-in. REAPER (7.86) and Bitwig (6.1) compare
++// the modifiers as a whole, so with NumLock or CapsLock on nothing is a shortcut any more: Space ended here and playback
++// didn't start. Without such a lock the host has seen the key already, and it stays here as before.
++static bool returnKeyToHost (::Display* display, ::Window window, const XKeyEvent& keyEvent, Atom wmState)
++{
++    auto* symbols = X11Symbols::getInstance();
++    XWindowSystemUtilities::ScopedXLock xLock;
++
++    const auto getParent = [&] (::Window w) -> ::Window
++    {
++        ::Window root = 0, parent = 0, *children = nullptr;
++        unsigned int numChildren = 0;
++
++        if (symbols->xQueryTree (display, w, &root, &parent, &children, &numChildren) == 0)
++            return 0;
++
++        if (children != nullptr)
++            symbols->xFree (children);
++
++        return parent == root ? 0 : parent;
++    };
++
++    // The host's window is the one the window manager looks after, or the last one below the root if there is no manager.
++    const auto isManaged = [&] (::Window w)
++    {
++        XWindowSystemUtilities::GetXProperty prop (display, w, wmState, 0, 2, false, AnyPropertyType);
++        return prop.success && prop.actualType != None;
++    };
++
++    auto hostWindow = window;
++
++    for (int i = 0; i < 24 && ! isManaged (hostWindow); ++i)
++    {
++        const auto parent = getParent (hostWindow);
++
++        if (parent == 0)
++            break;
++
++        hostWindow = parent;
++    }
++
++    if (hostWindow == window)
++        return false; // not embedded
++
++    XEvent event;
++    zerostruct (event);
++    event.xkey = keyEvent;
++
++    XWindowAttributes attributes;
++
++    if (symbols->xGetWindowAttributes (display, hostWindow, &attributes) != 0 && (attributes.all_event_masks & KeyPressMask) != 0)
++    {
++        // Without the locks, or it would be no shortcut again. The digits of the number pad are other keys without NumLock.
++        KeySym sym = NoSymbol;
++        char text[8] = {};
++        auto copy = keyEvent;
++        symbols->xLookupString (&copy, text, sizeof (text), &sym, nullptr);
++
++        event.xkey.state &= ~(unsigned int) LockMask;
++
++        if (! ((sym >= XK_KP_0 && sym <= XK_KP_9) || sym == XK_KP_Decimal || sym == XK_KP_Separator))
++            event.xkey.state &= ~(unsigned int) Keys::NumLockMask;
++
++        event.xkey.window = hostWindow;
++        symbols->xSendEvent (display, hostWindow, True, keyEvent.type == KeyPressEventType ? KeyPressMask : KeyReleaseMask, &event);
++    }
++    else
++    {
++        // REAPER's own windows read the keyboard through XInput2. It takes a key sent to the window it made for the plug-in
++        // for one of its own, whatever the locks.
++        event.xkey.window = getParent (window);
++        symbols->xSendEvent (display, event.xkey.window, False, NoEventMask, &event);
++    }
++
++    symbols->xFlush (display);
++    return true;
++}
++
++// The last key that went back: its release has to follow, and if the host passes the same key on once more, that's the end of it.
++static ::Time lastReturnedKeyTime = 0;
++static unsigned int lastReturnedKeyCode = 0;
++
+ void XWindowSystem::handleKeyPressEvent (LinuxComponentPeer* peer, XKeyEvent& keyEvent) const
+ {
+     auto oldMods = ModifierKeys::getCurrentModifiers();
+@@ -3852,8 +3937,17 @@ void XWindowSystem::handleKeyPressEvent (LinuxComponentPeer* peer, XKeyEvent& ke
+     if (keyDownChange)
+         peer->handleKeyUpOrDown (true);
+ 
+-    if (keyPressed)
+-        peer->handleKeyPress (keyCode, unicodeChar);
++    const auto window = keyEvent.window;
++    const auto used = keyPressed && peer->handleKeyPress (keyCode, unicodeChar);
++
++    if (keyPressed && ! used && keyEvent.send_event
++        && (keyEvent.state & (unsigned int) (LockMask | Keys::NumLockMask)) != 0
++        && ! (keyEvent.keycode == lastReturnedKeyCode && keyEvent.time == lastReturnedKeyTime)
++        && returnKeyToHost (display, window, keyEvent, atoms.state))
++    {
++        lastReturnedKeyCode = keyEvent.keycode;
++        lastReturnedKeyTime = keyEvent.time;
++    }
+ }
+ 
+ void XWindowSystem::handleKeyReleaseEvent (LinuxComponentPeer* peer, const XKeyEvent& keyEvent) const
+@@ -3892,6 +3986,12 @@ void XWindowSystem::handleKeyReleaseEvent (LinuxComponentPeer* peer, const XKeyE
+ 
+         if (keyDownChange)
+             peer->handleKeyUpOrDown (false);
++
++        if (keyEvent.send_event && keyEvent.keycode == lastReturnedKeyCode && lastReturnedKeyCode != 0)
++        {
++            lastReturnedKeyCode = 0;
++            returnKeyToHost (display, keyEvent.window, keyEvent, atoms.state);
++        }
+     }
+ }
+ 

@@ -26,6 +26,8 @@
 #   とき）では、WebView の入力方式を使わない。XIM だと、数値欄をクリックした時点で画面の更新が止まる（WebKitGTK 2.52 まで）。
 #   JUCE 9 だけの juce-vst3-linux-message-thread: 画面を開いている間だけ実行ループを貸すホスト（Carla など）で、画面を閉じた後に
 #   JUCE のメッセージ処理が止まったままになるのを直す（スマホからの操作が届かなくなっていた）。
+#   JUCE 9 だけの juce-linux-host-keys: ホストがプラグインの窓へ渡してきて、誰も使わなかったキーをホストへ返す。NumLock か
+#   CapsLock がオンだと、REAPER と Bitwig は Space などを自分のショートカットと見なさずに渡してくるので、そこで消えていた。
 #
 # 適用パッチ（JUCE 8 の JUCE_PATCH_NAMES の順）:
 #   1) juce-webview-linux-utf8.patch  : Linux WebView の非ASCII文字化け修正（＋LV2 HiDPI）
@@ -68,7 +70,8 @@ if(JUCE_PATCH_JUCE_MAJOR GREATER_EQUAL 9)
         "juce-webview-linux-childlog.patch"
         "juce-webview-linux-focus.patch"
         "juce-webview-linux-xim.patch"
-        "juce-vst3-linux-message-thread.patch")
+        "juce-vst3-linux-message-thread.patch"
+        "juce-linux-host-keys.patch")
 else()
     set(JUCE_PATCH_SUBDIR "")
     set(JUCE_PATCH_NAMES
