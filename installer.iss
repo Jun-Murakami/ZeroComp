@@ -5,6 +5,12 @@
 #define MyAppPublisher "Jun Murakami"
 #define MyAppURL "https://jun-murakami.web.app"
 #define MyAppExeName "ZeroComp.exe"
+#define MyAppId "{61922569-E62F-4E1A-A6AE-ED04C2452FFD}"
+
+; The AppId that this product shared with ZeroEQ before 1.5.0 (see TidyOldCommonEntry)
+#define OldCommonAppId "{958903A3-15F0-41FA-A06C-E438C7396F46}"
+#define SiblingName "ZeroEQ"
+#define SiblingAppId "{83508534-C3E4-4C55-97B8-C4570E27DBAF}"
 
 ; Version is read from VERSION file during build
 #ifndef MyAppVersion
@@ -12,7 +18,7 @@
 #endif
 
 [Setup]
-AppId={{958903A3-15F0-41FA-A06C-E438C7396F46}
+AppId={{#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -59,11 +65,11 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 
 [Files]
 ; Standalone Application
-Source: "build\plugin\ZeroComp_artefacts\Release\Standalone\ZeroComp.exe"; DestDir: "{code:GetStandalonePath}"; Flags: ignoreversion; Components: standalone
+Source: "releases\{#MyAppVersion}\Windows\ZeroComp.exe"; DestDir: "{code:GetStandalonePath}"; Flags: ignoreversion; Components: standalone
 Source: "build\plugin\ZeroComp_artefacts\Release\Standalone\*.dll"; DestDir: "{code:GetStandalonePath}"; Flags: ignoreversion skipifsourcedoesntexist; Components: standalone
 
 ; VST3 Plugin
-Source: "build\plugin\ZeroComp_artefacts\Release\VST3\ZeroComp.vst3\*"; DestDir: "{code:GetVST3Path}\ZeroComp.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: vst3
+Source: "releases\{#MyAppVersion}\Windows\ZeroComp.vst3\*"; DestDir: "{code:GetVST3Path}\ZeroComp.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: vst3
 
 ; CLAP Plugin — 単一ファイル（.clap = DLL に拡張子を付けたもの）
 Source: "releases\{#MyAppVersion}\Windows\ZeroComp.clap"; DestDir: "{code:GetCLAPPath}"; Flags: ignoreversion; Components: clap
@@ -108,6 +114,12 @@ Root: HKLM64; Subkey: "Software\CLAP"; ValueType: string; ValueName: "ZeroComp";
 Root: HKLM64; Subkey: "Software\Avid\ProTools\AAX"; ValueType: string; ValueName: "ZeroComp"; ValueData: "{code:GetAAXPath}\ZeroComp.aaxplugin"; Flags: uninsdeletevalue; Components: aax
 
 [Code]
+const
+  UninstallEntries = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
+  OwnEntry = UninstallEntries + '{#MyAppId}_is1';
+  SiblingEntry = UninstallEntries + '{#SiblingAppId}_is1';
+  OldCommonEntry = UninstallEntries + '{#OldCommonAppId}_is1';
+
 var
   DownloadPage: TDownloadWizardPage;
   VCRedistNeeded: Boolean;
@@ -153,8 +165,18 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  LeftOut: String;
 begin
   VCRedistNeeded := False;
+
+  // What was left out the last time stays out. Setup does this by itself, but only for its own AppId.
+  if not RegKeyExists(HKLM64, OwnEntry) and (ExpandConstant('{param:COMPONENTS|}') = '') and
+     RegQueryStringValue(HKLM64, OldCommonEntry, 'Inno Setup: Deselected Components', LeftOut) and (LeftOut <> '') then
+  begin
+    StringChangeEx(LeftOut, ',', ',!', True);
+    WizardSelectComponents('!' + LeftOut);
+  end;
 
   // Create download page for Visual C++ Redistributable
   DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc), @OnDownloadProgress);
@@ -419,14 +441,69 @@ begin
   end;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+// Before 1.5.0, ZeroComp and ZeroEQ had the same AppId by mistake, and Windows took them for one product:
+// one Start Menu folder, one entry in "Apps", and one uninstaller that removed both. Each has its own
+// AppId now. This puts the old common entry in order, once the new files are installed:
+// - ZeroEQ is still there from an old installer: the entry stays, for ZeroEQ
+// - otherwise the entry goes. Its uninstaller is not run: the files belong to this installation now
+function OldSiblingInstalled(OldGroup: String): Boolean;
 var
-  ResultCode: Integer;
+  Path: String;
+begin
+  Result := not RegKeyExists(HKLM64, SiblingEntry) and
+    ((RegQueryStringValue(HKLM64, 'Software\VST3', '{#SiblingName}', Path) and DirExists(Path)) or
+     (RegQueryStringValue(HKLM64, 'Software\CLAP', '{#SiblingName}', Path) and FileExists(Path)) or
+     (RegQueryStringValue(HKLM64, 'Software\Avid\ProTools\AAX', '{#SiblingName}', Path) and DirExists(Path)) or
+     ((OldGroup <> '') and FileExists(OldGroup + '\{#SiblingName}.lnk')));
+end;
+
+procedure TidyOldCommonEntry;
+var
+  Uninstaller, OldGroup, DisplayName: String;
+begin
+  if not RegQueryStringValue(HKLM64, OldCommonEntry, 'UninstallString', Uninstaller) then
+    Exit;
+  Uninstaller := RemoveQuotes(Uninstaller);
+
+  // Our shortcuts in the old folder, which can be the one of the other product
+  if RegQueryStringValue(HKLM64, OldCommonEntry, 'Inno Setup: Icon Group', OldGroup) and (OldGroup <> '') then
+  begin
+    OldGroup := ExpandConstant('{commonprograms}') + '\' + OldGroup;
+    if WizardNoIcons or (CompareText(OldGroup, ExpandConstant('{group}')) <> 0) then
+    begin
+      DeleteFile(OldGroup + '\{#MyAppName}.lnk');
+      DeleteFile(OldGroup + '\' + FmtMessage(CustomMessage('UninstallProgram'), ['{#MyAppName}']) + '.lnk');
+      RemoveDir(OldGroup); // only if it is empty
+    end;
+  end;
+
+  if OldSiblingInstalled(OldGroup) then
+  begin
+    Log('The old common entry stays, for {#SiblingName}');
+    if RegQueryStringValue(HKLM64, OldCommonEntry, 'DisplayName', DisplayName) and (Pos('{#MyAppName}', DisplayName) = 1) then
+    begin
+      RegWriteStringValue(HKLM64, OldCommonEntry, 'DisplayName', '{#SiblingName}');
+      RegDeleteValue(HKLM64, OldCommonEntry, 'DisplayVersion');
+    end;
+    Exit;
+  end;
+
+  Log('Removing the old common entry: ' + Uninstaller);
+  if (Pos('unins', Lowercase(ExtractFileName(Uninstaller))) = 1) and
+     (CompareText(Uninstaller, ExpandConstant('{uninstallexe}')) <> 0) then
+  begin
+    DeleteFile(Uninstaller);
+    DeleteFile(ChangeFileExt(Uninstaller, '.dat'));
+    DeleteFile(ChangeFileExt(Uninstaller, '.msg'));
+    RemoveDir(ExtractFileDir(Uninstaller)); // only if it is empty
+  end;
+  RegDeleteKeyIncludingSubkeys(HKLM64, OldCommonEntry);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
-  begin
-    // Post-install messages disabled
-  end;
+    TidyOldCommonEntry;
 end;
 
 // Helper functions to get installation paths
