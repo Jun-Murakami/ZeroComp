@@ -1,0 +1,305 @@
+diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+index 8b0839f..ce6fc1e 100644
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+@@ -63,6 +63,10 @@ JUCE_BEGIN_NO_SANITIZE ("vptr")
+ #include <juce_audio_plugin_client/detail/juce_VSTWindowUtilities.h>
+ #include <juce_gui_basics/native/juce_WindowsHooks_windows.h>
+ 
++#if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
++ #include <shellscalingapi.h>
++#endif
++
+ //==============================================================================
+ #include <juce_audio_processors_headless/format_types/juce_LegacyAudioParameter.h>
+ #include <juce_audio_processors_headless/utilities/juce_FlagCache.h>
+@@ -1975,6 +1979,8 @@ private:
+            #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
+             if (detail::PluginUtilities::getHostType().isReaper())
+                 reaperDpiChangeHandler.emplace (*this);
++            else
++                scaleChangeGuard.emplace (*this);
+            #endif
+         }
+ 
+@@ -2027,6 +2033,9 @@ private:
+            #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
+             if (reaperDpiChangeHandler.has_value())
+                 reaperDpiChangeHandler->viewAttached();
++
++            if (scaleChangeGuard.has_value())
++                scaleChangeGuard->viewAttached();
+            #endif
+ 
+             createContentWrapperComponentIfNeeded();
+@@ -2057,6 +2066,11 @@ private:
+ 
+         tresult PLUGIN_API removed() override
+         {
++           #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
++            if (scaleChangeGuard.has_value())
++                scaleChangeGuard->viewRemoved();
++           #endif
++
+             if (component != nullptr)
+             {
+                #if JUCE_WINDOWS
+@@ -2098,8 +2112,14 @@ private:
+                 return kResultTrue;
+            #endif
+ 
+-            const auto rounded = owner->scaleManager.convertFromHostBounds (requestedHostSize).toNearestIntEdges();
+-            component->onSize (rounded.getWidth(), rounded.getHeight());
++           #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
++            const auto keepEditorSize = scaleChangeGuard.has_value() && scaleChangeGuard->handleResize (requestedHostSize);
++           #else
++            constexpr auto keepEditorSize = false;
++           #endif
++
++            if (! keepEditorSize)
++                resizeEditorToHostSize (requestedHostSize);
+ 
+            #if JUCE_MAC
+             if (cubase10Workaround != nullptr)
+@@ -2259,6 +2279,11 @@ private:
+             }
+            #endif
+ 
++           #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
++            if (scaleChangeGuard.has_value())
++                scaleChangeGuard->scaleReported (scaleToApply);
++           #endif
++
+             owner->scaleManager.setHostScale (scaleToApply);
+ 
+             return kResultTrue;
+@@ -2318,6 +2343,12 @@ private:
+             onSize (&viewRect);
+         }
+ 
++        void resizeEditorToHostSize (Rectangle<int> hostSize)
++        {
++            const auto rounded = owner->scaleManager.convertFromHostBounds (hostSize).toNearestIntEdges();
++            component->onSize (rounded.getWidth(), rounded.getHeight());
++        }
++
+         static ViewRect createViewRect (Rectangle<int> r)
+         {
+             return { r.getX(), r.getY(), r.getRight(), r.getBottom() };
+@@ -2436,6 +2467,11 @@ private:
+ 
+             void resizeHostWindow()
+             {
++               #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
++                if (owner.scaleChangeGuard.has_value() && owner.scaleChangeGuard->shouldPostponeRequest())
++                    return;
++               #endif
++
+                 if (pluginEditor != nullptr)
+                 {
+                     if (owner.plugFrame != nullptr)
+@@ -2620,6 +2656,196 @@ private:
+             std::optional<double> dpiWhenHostScaleReported;
+             std::optional<Rectangle<int>> sizeRequestedWithInferredScale;
+         };
++
++        /*  JuceMasterPatches: while a window goes from one display to another with a different
++            DPI, hosts resize it by themselves as well, before or after they report the new scale.
++            Cubase scales its window by the ratio of the two scales. At the border of the displays
++            the scale can change every few milliseconds, and then the window gets sizes that fit
++            neither of the scales. When the editor took over such a size, it kept shrinking with
++            every further move.
++
++            None of these sizes was chosen by the user. For a short time after each change of the
++            scale the editor therefore keeps its size, and the host is asked for that size again
++            until its window has it. If the host insists on another size, the editor follows.
++
++            From the moment when most of the window is on the other display until the host reports
++            the new scale, the host is not asked for any size. In Cubase such a request left the
++            frame of the window smaller than the editor, and no later request could repair that.
++        */
++        class ScaleChangeGuard final : private Timer
++        {
++        public:
++            explicit ScaleChangeGuard (JuceVST3Editor& editorIn) : editor (editorIn) {}
++
++            void viewAttached()
++            {
++                dpi = getDpiOfPerMonitorAwareWindow();
++                timeOfChange.reset();
++            }
++
++            void viewRemoved()
++            {
++                stopTimer();
++                dpi.reset();
++                timeOfChange.reset();
++                dpiChangedSinceReport = false;
++            }
++
++            /** Must be called before the new scale is applied. */
++            void scaleReported (float newScale)
++            {
++                const auto oldScale = editor.owner->scaleManager.getHostScale();
++                dpiChangedSinceReport = false;
++
++                if (oldScale.has_value() && ! approximatelyEqual (*oldScale, newScale) && getDpiOfPerMonitorAwareWindow().has_value())
++                    scaleChanged();
++            }
++
++            /** Returns true if the host is about to report a new scale. */
++            bool shouldPostponeRequest()
++            {
++                checkDpi();
++                return dpiChangedSinceReport && isScaleReportPending();
++            }
++
++            /** Returns true if the editor must keep its size. */
++            bool handleResize (Rectangle<int> hostSize)
++            {
++                checkDpi();
++
++                if (! isScaleChanging())
++                    return false;
++
++                lastHostSize = hostSize.withZeroOrigin();
++                startTimer (hasWantedSize() ? confirmationDelayMs : correctionDelayMs);
++                return true;
++            }
++
++        private:
++            static constexpr uint32 scaleChangeDurationMs = 1500, scaleReportTimeoutMs = 500;
++            static constexpr int correctionDelayMs = 40, confirmationDelayMs = 150, maxNumRequests = 6;
++
++            void timerCallback() override
++            {
++                stopTimer();
++
++                if (editor.component == nullptr || editor.systemWindow == nullptr || editor.component->getPeer() == nullptr)
++                    return;
++
++                checkDpi();
++
++                if (isScaleReportPending())
++                {
++                    startTimer (correctionDelayMs);
++                    return;
++                }
++
++                const auto correct = hasWantedSize();
++
++                if (correct && confirmed)
++                    return;
++
++                if (numRequests < maxNumRequests)
++                {
++                    // Cubase may leave the frame of its window at another size than the view, so a
++                    // correct size is requested once more.
++                    ++numRequests;
++                    confirmed = correct;
++                    startTimer (confirmationDelayMs);
++                    editor.component->resizeHostWindow();
++                }
++                else if (! correct)
++                {
++                    editor.resizeEditorToHostSize (*lastHostSize);
++                }
++            }
++
++            void scaleChanged()
++            {
++                timeOfChange = Time::getMillisecondCounter();
++                lastHostSize.reset();
++                numRequests = 0;
++                confirmed = false;
++                startTimer (confirmationDelayMs);
++            }
++
++            void checkDpi()
++            {
++                const auto previous = std::exchange (dpi, getDpiOfPerMonitorAwareWindow());
++
++                if (dpi.has_value() && previous.has_value() && ! (*dpi == *previous))
++                {
++                    dpiChangedSinceReport = true;
++                    scaleChanged();
++                }
++            }
++
++            bool isScaleChanging() const { return hasChangedWithin (scaleChangeDurationMs); }
++
++            bool isScaleReportPending() const
++            {
++                const auto scale = editor.owner->scaleManager.getHostScale();
++
++                if (! scale.has_value() || ! dpi.has_value() || ! hasChangedWithin (scaleReportTimeoutMs))
++                    return false;
++
++                const auto isReported = [&] (UINT value)
++                {
++                    return std::abs (*scale - (float) value / (float) USER_DEFAULT_SCREEN_DPI) < 0.01f;
++                };
++
++                return ! isReported (dpi->window) || ! isReported (dpi->display);
++            }
++
++            bool hasChangedWithin (uint32 durationMs) const
++            {
++                return timeOfChange.has_value() && Time::getMillisecondCounter() - *timeOfChange < durationMs;
++            }
++
++            bool hasWantedSize() const
++            {
++                if (! lastHostSize.has_value())
++                    return true;
++
++                const auto wanted = editor.getCurrentHostSize();
++
++                return std::abs (wanted.getWidth()  - lastHostSize->getWidth())  <= 1
++                    && std::abs (wanted.getHeight() - lastHostSize->getHeight()) <= 1;
++            }
++
++            struct Dpi
++            {
++                UINT window, display;
++                bool operator== (const Dpi& other) const { return window == other.window && display == other.display; }
++            };
++
++            /*  Windows gives a window that isn't aware of the DPI of each display the same size on
++                all displays, so there is nothing to do for it.
++            */
++            std::optional<Dpi> getDpiOfPerMonitorAwareWindow() const
++            {
++                const auto hwnd = static_cast<HWND> (editor.systemWindow);
++
++                if (hwnd == nullptr || GetAwarenessFromDpiAwarenessContext (GetWindowDpiAwarenessContext (hwnd)) != DPI_AWARENESS_PER_MONITOR_AWARE)
++                    return {};
++
++                const ScopedThreadDPIAwarenessSetter threadDpiAwarenessSetter { hwnd };
++
++                // The window gets the DPI of its new display a little later than it gets there.
++                const auto window = GetDpiForWindow (hwnd);
++                const auto display = MonitorFromWindow (GetAncestor (hwnd, GA_ROOT), MONITOR_DEFAULTTONEAREST);
++                UINT dpiX = 0, dpiY = 0;
++
++                return Dpi { window, SUCCEEDED (GetDpiForMonitor (display, MDT_DEFAULT, &dpiX, &dpiY)) ? dpiX : window };
++            }
++
++            JuceVST3Editor& editor;
++            std::optional<Dpi> dpi;
++            std::optional<uint32> timeOfChange;
++            std::optional<Rectangle<int>> lastHostSize;
++            int numRequests = 0;
++            bool confirmed = false, dpiChangedSinceReport = false;
++        };
+        #endif
+ 
+         //==============================================================================
+@@ -2628,6 +2854,7 @@ private:
+ 
+        #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
+         std::optional<ReaperDpiChangeHandler> reaperDpiChangeHandler;
++        std::optional<ScaleChangeGuard> scaleChangeGuard;
+        #endif
+ 
+         VSTComSmartPtr<JuceVST3EditController> owner;

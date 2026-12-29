@@ -30,6 +30,8 @@
 #   CapsLock がオンだと、REAPER と Bitwig は Space などを自分のショートカットと見なさずに渡してくるので、そこで消えていた。
 #   JUCE 9 だけの juce-webview-windows-dpi: DPI 対応の違う窓が混ざるホスト（Live、Bitwig）で、WebView が真っ白になる、エディターの
 #   大きさが画面の倍率だけずれるのを直す。Pro Tools で他のプラグインが残した倍率の固定も受けない。
+#   JUCE 9 だけの juce-vst3-windows-dpi-moves: 倍率の違うモニターの境目で窓が行き来すると、VST3 のエディターの大きさが崩れて
+#   戻らなくなるのを直す（Cubase で起きる）。倍率が変わった直後にホストが付けた途中の大きさを、エディターの大きさにしない。
 #
 # 適用パッチ（JUCE 8 の JUCE_PATCH_NAMES の順）:
 #   1) juce-webview-linux-utf8.patch  : Linux WebView の非ASCII文字化け修正（＋LV2 HiDPI）
@@ -74,7 +76,8 @@ if(JUCE_PATCH_JUCE_MAJOR GREATER_EQUAL 9)
         "juce-webview-linux-xim.patch"
         "juce-vst3-linux-message-thread.patch"
         "juce-linux-host-keys.patch"
-        "juce-webview-windows-dpi.patch")
+        "juce-webview-windows-dpi.patch"
+        "juce-vst3-windows-dpi-moves.patch")
 else()
     set(JUCE_PATCH_SUBDIR "")
     set(JUCE_PATCH_NAMES
