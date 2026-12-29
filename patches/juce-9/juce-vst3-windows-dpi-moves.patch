@@ -1,5 +1,5 @@
 diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
-index 8b0839f..ce6fc1e 100644
+index 1b55606..763cf13 100644
 --- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
 +++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
 @@ -63,6 +63,10 @@ JUCE_BEGIN_NO_SANITIZE ("vptr")
@@ -98,7 +98,7 @@ index 8b0839f..ce6fc1e 100644
                  if (pluginEditor != nullptr)
                  {
                      if (owner.plugFrame != nullptr)
-@@ -2620,6 +2656,196 @@ private:
+@@ -2620,6 +2656,310 @@ private:
              std::optional<double> dpiWhenHostScaleReported;
              std::optional<Rectangle<int>> sizeRequestedWithInferredScale;
          };
@@ -110,13 +110,20 @@ index 8b0839f..ce6fc1e 100644
 +            neither of the scales. When the editor took over such a size, it kept shrinking with
 +            every further move.
 +
-+            None of these sizes was chosen by the user. For a short time after each change of the
-+            scale the editor therefore keeps its size, and the host is asked for that size again
-+            until its window has it. If the host insists on another size, the editor follows.
++            None of these sizes was chosen by the user. After each change of the scale the editor
++            therefore keeps its size, and the host is asked for that size again until its window
++            has it. If the host insists on another size, the editor follows. Once the window has
++            the right size, only a size that the host seems to have scaled by itself is still
++            ignored for a moment. Any other size comes from the user.
 +
 +            From the moment when most of the window is on the other display until the host reports
 +            the new scale, the host is not asked for any size. In Cubase such a request left the
 +            frame of the window smaller than the editor, and no later request could repair that.
++
++            A host may scale its window by itself without reporting the new scale. If the scale used
++            to be that of the display, the scale of the new display is used then. FL Studio neither
++            scales its window nor reports the scale, and when it opens the view again it reports the
++            scale of another display, so that nothing may be changed for a host like that.
 +        */
 +        class ScaleChangeGuard final : private Timer
 +        {
@@ -125,16 +132,15 @@ index 8b0839f..ce6fc1e 100644
 +
 +            void viewAttached()
 +            {
++                reset();
 +                dpi = getDpiOfPerMonitorAwareWindow();
-+                timeOfChange.reset();
++                startTimer (idleIntervalMs);
 +            }
 +
 +            void viewRemoved()
 +            {
 +                stopTimer();
-+                dpi.reset();
-+                timeOfChange.reset();
-+                dpiChangedSinceReport = false;
++                reset();
 +            }
 +
 +            /** Must be called before the new scale is applied. */
@@ -159,26 +165,51 @@ index 8b0839f..ce6fc1e 100644
 +            {
 +                checkDpi();
 +
-+                if (! isScaleChanging())
++                currentHostSize = hostSize.withZeroOrigin();
++
++                if (! hasChangedWithin (scaleChangeDurationMs))
 +                    return false;
 +
-+                lastHostSize = hostSize.withZeroOrigin();
-+                startTimer (hasWantedSize() ? confirmationDelayMs : correctionDelayMs);
++                if (settled)
++                {
++                    if (isWantedSize (*currentHostSize))
++                        return true;
++
++                    if (! isScaledByHost (*currentHostSize))
++                    {
++                        timeOfChange.reset();
++                        return false;
++                    }
++
++                    settled = confirmed = false;
++                }
++
++                if (dpi.has_value() && hasScaleOtherThan (dpi->window))
++                    if (WindowGeometry::isCloserToScaledSize (*currentHostSize, lastHostSize.value_or (editor.getCurrentHostSize()), getScaleRatioOfDisplay()))
++                        hasHostScaledWindow = true;
++
++                lastHostSize = currentHostSize;
++                startTimer (isWantedSize (*lastHostSize) ? confirmationDelayMs : correctionDelayMs);
 +                return true;
 +            }
 +
 +        private:
 +            static constexpr uint32 scaleChangeDurationMs = 1500, scaleReportTimeoutMs = 500;
-+            static constexpr int correctionDelayMs = 40, confirmationDelayMs = 150, maxNumRequests = 6;
++            static constexpr int idleIntervalMs = 200, correctionDelayMs = 40, confirmationDelayMs = 150, maxNumRequests = 6;
 +
 +            void timerCallback() override
 +            {
-+                stopTimer();
++                startTimer (idleIntervalMs);
 +
 +                if (editor.component == nullptr || editor.systemWindow == nullptr || editor.component->getPeer() == nullptr)
 +                    return;
 +
-+                checkDpi();
++                // Without a scale from the host, the scale manager looks for changes by itself
++                if (settled && ! editor.owner->scaleManager.getHostScale().has_value())
++                    return;
++
++                if (checkDpi() || settled)
++                    return;
 +
 +                if (isScaleReportPending())
 +                {
@@ -186,12 +217,21 @@ index 8b0839f..ce6fc1e 100644
 +                    return;
 +                }
 +
-+                const auto correct = hasWantedSize();
++                if (dpiChangedSinceReport && dpi.has_value() && hasScaleOtherThan (dpi->window))
++                {
++                    handleMissingReport();
++                    return;
++                }
++
++                matchPeerToHostSize();
++
++                const auto correct = ! lastHostSize.has_value() || isWantedSize (*lastHostSize);
 +
 +                if (correct && confirmed)
-+                    return;
-+
-+                if (numRequests < maxNumRequests)
++                {
++                    settled = true;
++                }
++                else if (numRequests < maxNumRequests)
 +                {
 +                    // Cubase may leave the frame of its window at another size than the view, so a
 +                    // correct size is requested once more.
@@ -200,10 +240,26 @@ index 8b0839f..ce6fc1e 100644
 +                    startTimer (confirmationDelayMs);
 +                    editor.component->resizeHostWindow();
 +                }
-+                else if (! correct)
++                else
 +                {
-+                    editor.resizeEditorToHostSize (*lastHostSize);
++                    settled = true;
++
++                    if (! correct && ! isWantedSize (*currentHostSize))
++                    {
++                        editor.resizeEditorToHostSize (*currentHostSize);
++                        matchPeerToHostSize();
++                    }
 +                }
++            }
++
++            void reset()
++            {
++                dpi.reset();
++                timeOfChange.reset();
++                currentHostSize.reset();
++                lastHostSize.reset();
++                settled = true;
++                dpiChangedSinceReport = false;
 +            }
 +
 +            void scaleChanged()
@@ -211,36 +267,69 @@ index 8b0839f..ce6fc1e 100644
 +                timeOfChange = Time::getMillisecondCounter();
 +                lastHostSize.reset();
 +                numRequests = 0;
-+                confirmed = false;
++                settled = confirmed = hasHostScaledWindow = false;
 +                startTimer (confirmationDelayMs);
 +            }
 +
-+            void checkDpi()
++            bool checkDpi()
 +            {
 +                const auto previous = std::exchange (dpi, getDpiOfPerMonitorAwareWindow());
 +
-+                if (dpi.has_value() && previous.has_value() && ! (*dpi == *previous))
-+                {
-+                    dpiChangedSinceReport = true;
-+                    scaleChanged();
-+                }
++                if (! dpi.has_value() || ! previous.has_value() || *dpi == *previous)
++                    return false;
++
++                if (! dpiChangedSinceReport)
++                    wasScaleOfDisplay = isHostScale (previous->window) || isHostScale (previous->display);
++
++                scaleRatio = dpi->window != previous->window ? (float) dpi->window  / (float) previous->window
++                                                             : (float) dpi->display / (float) previous->display;
++                dpiChangedSinceReport = true;
++                currentHostSize.reset();
++                scaleChanged();
++                return true;
 +            }
 +
-+            bool isScaleChanging() const { return hasChangedWithin (scaleChangeDurationMs); }
++            bool isHostScale (UINT dpiValue) const
++            {
++                const auto scale = editor.owner->scaleManager.getHostScale();
++                return scale.has_value() && std::abs (*scale - (float) dpiValue / (float) USER_DEFAULT_SCREEN_DPI) < 0.01f;
++            }
 +
 +            bool isScaleReportPending() const
 +            {
-+                const auto scale = editor.owner->scaleManager.getHostScale();
++                return dpi.has_value()
++                    && hasChangedWithin (scaleReportTimeoutMs)
++                    && (hasScaleOtherThan (dpi->window) || hasScaleOtherThan (dpi->display));
++            }
 +
-+                if (! scale.has_value() || ! dpi.has_value() || ! hasChangedWithin (scaleReportTimeoutMs))
-+                    return false;
++            bool hasScaleOtherThan (UINT dpiValue) const
++            {
++                return editor.owner->scaleManager.getHostScale().has_value() && ! isHostScale (dpiValue);
++            }
 +
-+                const auto isReported = [&] (UINT value)
++            /** Returns the ratio between the scale of the display and the last one from the host. */
++            float getScaleRatioOfDisplay() const
++            {
++                return (float) dpi->window / (float) USER_DEFAULT_SCREEN_DPI / *editor.owner->scaleManager.getHostScale();
++            }
++
++            void handleMissingReport()
++            {
++                if (hasHostScaledWindow && wasScaleOfDisplay && dpi->window == dpi->display)
 +                {
-+                    return std::abs (*scale - (float) value / (float) USER_DEFAULT_SCREEN_DPI) < 0.01f;
-+                };
++                    const auto scale = (float) dpi->window / (float) USER_DEFAULT_SCREEN_DPI;
++                    scaleReported (scale);
++                    editor.owner->scaleManager.setHostScale (scale);
++                    return;
++                }
 +
-+                return ! isReported (dpi->window) || ! isReported (dpi->display);
++                settled = true;
++
++                if (lastHostSize.has_value())
++                {
++                    editor.resizeEditorToHostSize (*lastHostSize);
++                    matchPeerToHostSize();
++                }
 +            }
 +
 +            bool hasChangedWithin (uint32 durationMs) const
@@ -248,15 +337,38 @@ index 8b0839f..ce6fc1e 100644
 +                return timeOfChange.has_value() && Time::getMillisecondCounter() - *timeOfChange < durationMs;
 +            }
 +
-+            bool hasWantedSize() const
++            bool isWantedSize (Rectangle<int> hostSize) const
 +            {
-+                if (! lastHostSize.has_value())
-+                    return true;
-+
 +                const auto wanted = editor.getCurrentHostSize();
 +
-+                return std::abs (wanted.getWidth()  - lastHostSize->getWidth())  <= 1
-+                    && std::abs (wanted.getHeight() - lastHostSize->getHeight()) <= 1;
++                return std::abs (wanted.getWidth()  - hostSize.getWidth())  <= 1
++                    && std::abs (wanted.getHeight() - hostSize.getHeight()) <= 1;
++            }
++
++            bool isScaledByHost (Rectangle<int> hostSize) const
++            {
++                const auto wanted = editor.getCurrentHostSize();
++
++                return WindowGeometry::isCloserToScaledSize (hostSize, wanted, scaleRatio)
++                    || WindowGeometry::isCloserToScaledSize (hostSize, wanted, 1.0f / scaleRatio);
++            }
++
++            /*  A peer that got its size before the scale was reported has the wrong size after
++                that, unless the host calls onSize() again.
++            */
++            void matchPeerToHostSize()
++            {
++                const auto hwnd = static_cast<HWND> (editor.systemWindow);
++                const ScopedThreadDPIAwarenessSetter threadDpiAwarenessSetter { hwnd };
++                RECT clientArea{};
++
++                // Some hosts resize their window without telling the view about it
++                if (GetClientRect (hwnd, &clientArea) && isWantedSize ({ clientArea.right, clientArea.bottom }))
++                    currentHostSize = Rectangle<int> { clientArea.right, clientArea.bottom };
++
++                if (currentHostSize.has_value())
++                    if (auto* peer = editor.component->getPeer())
++                        peer->setBounds ((currentHostSize->toFloat() / peer->getPlatformScaleFactor()).toNearestInt(), false);
 +            }
 +
 +            struct Dpi
@@ -288,14 +400,16 @@ index 8b0839f..ce6fc1e 100644
 +            JuceVST3Editor& editor;
 +            std::optional<Dpi> dpi;
 +            std::optional<uint32> timeOfChange;
-+            std::optional<Rectangle<int>> lastHostSize;
++            std::optional<Rectangle<int>> currentHostSize, lastHostSize;
++            float scaleRatio = 1.0f;
 +            int numRequests = 0;
-+            bool confirmed = false, dpiChangedSinceReport = false;
++            bool settled = true, confirmed = false, dpiChangedSinceReport = false;
++            bool wasScaleOfDisplay = false, hasHostScaledWindow = false;
 +        };
         #endif
  
          //==============================================================================
-@@ -2628,6 +2854,7 @@ private:
+@@ -2628,6 +2968,7 @@ private:
  
         #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
          std::optional<ReaperDpiChangeHandler> reaperDpiChangeHandler;
