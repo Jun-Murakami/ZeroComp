@@ -1,4 +1,4 @@
-# ZeroComp Windows Release Build Script
+﻿# ZeroComp Windows Release Build Script
 # PowerShell script for building production release with embedded WebUI
 
 param(
@@ -61,7 +61,9 @@ if (Test-Path $EnvFilePath) {
     # (例: MixCompare の PACE_ORGANIZATION = Wrap Config GUID) が残ったまま .env が読み飛ばされ、
     # 別製品の Wrap Config で AAX に署名してしまった (2026-09-21、Synth-80)。以前は「既にあれば
     # 触らない」だった。環境に別の値があったキーは上書きしたことを表示する。
-    Get-Content $EnvFilePath | ForEach-Object {
+    # Windows PowerShell 5.1 は、指定がないと UTF-8 を ANSI（CP932）として読む。日本語のコメントが次の行を巻き込み、
+    # 変数が消えて AAX が署名されない。このスクリプトの先頭の BOM も同じ理由で要る（外さない）。
+    Get-Content $EnvFilePath -Encoding UTF8 | ForEach-Object {
         $line = $_.Trim()
         if ($line -and -not $line.StartsWith("#")) {
             $eqIdx = $line.IndexOf("=")
