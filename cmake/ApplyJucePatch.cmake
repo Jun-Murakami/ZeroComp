@@ -28,6 +28,8 @@
 #   JUCE のメッセージ処理が止まったままになるのを直す（スマホからの操作が届かなくなっていた）。
 #   JUCE 9 だけの juce-linux-host-keys: ホストがプラグインの窓へ渡してきて、誰も使わなかったキーをホストへ返す。NumLock か
 #   CapsLock がオンだと、REAPER と Bitwig は Space などを自分のショートカットと見なさずに渡してくるので、そこで消えていた。
+#   JUCE 9 だけの juce-webview-windows-dpi: DPI 対応の違う窓が混ざるホスト（Live、Bitwig）で、WebView が真っ白になる、エディターの
+#   大きさが画面の倍率だけずれるのを直す。Pro Tools で他のプラグインが残した倍率の固定も受けない。
 #
 # 適用パッチ（JUCE 8 の JUCE_PATCH_NAMES の順）:
 #   1) juce-webview-linux-utf8.patch  : Linux WebView の非ASCII文字化け修正（＋LV2 HiDPI）
@@ -71,7 +73,8 @@ if(JUCE_PATCH_JUCE_MAJOR GREATER_EQUAL 9)
         "juce-webview-linux-focus.patch"
         "juce-webview-linux-xim.patch"
         "juce-vst3-linux-message-thread.patch"
-        "juce-linux-host-keys.patch")
+        "juce-linux-host-keys.patch"
+        "juce-webview-windows-dpi.patch")
 else()
     set(JUCE_PATCH_SUBDIR "")
     set(JUCE_PATCH_NAMES

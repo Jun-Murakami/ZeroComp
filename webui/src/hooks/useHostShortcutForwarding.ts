@@ -78,6 +78,8 @@ export const useHostShortcutForwarding = () => {
       // テキスト入力要素の場合は転送しない
       if (isEditableTarget(event.target)) return false;
       if (event.isComposing) return false;
+      // メニューやダイアログを開いている間の Esc は、それを閉じるだけ（DAW へ送るとプラグインの窓ごと閉じる）
+      if (event.key === 'Escape' && document.querySelector('.MuiModal-root') !== null) return false;
       return true;
     };
 

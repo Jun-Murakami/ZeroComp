@@ -330,8 +330,16 @@ bool KeyEventForwarder::forwardKeyEventToHost(const juce::var& eventData, juce::
         return false;
     }
 
-    // 親ホストのトップレベルでフォーカス可能なウィンドウを解決
-    HWND hostWindow = resolveHostWindowForForwarding(nativeHandle);
+    // 修飾なしの Esc だけは DAW のメイン窓ではなく、プラグインを入れているホストの窓へ送る。多くの DAW（REAPER、
+    // FL Studio、Cubase など）は、プラグイン窓での Esc でその窓を閉じる。メイン窓へ送ると「メイン窓で押された Esc」に
+    // なって閉じなかった。閉じるかどうかはホストのメッセージループに任せる（スタンドアロンには親窓がない）。
+    const bool plainEscape = vk == VK_ESCAPE
+                             && ! static_cast<bool>(eventData.getProperty("ctrlKey", false))
+                             && ! static_cast<bool>(eventData.getProperty("altKey", false))
+                             && ! static_cast<bool>(eventData.getProperty("metaKey", false));
+
+    // それ以外は、親ホストのトップレベルでフォーカス可能なウィンドウを解決
+    HWND hostWindow = plainEscape ? GetParent(nativeHandle) : resolveHostWindowForForwarding(nativeHandle);
     if (hostWindow == nullptr)
         hostWindow = nativeHandle;
     

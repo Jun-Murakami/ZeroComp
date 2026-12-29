@@ -1,0 +1,206 @@
+diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+index 47cc83f..1b55606 100644
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+@@ -53,6 +53,7 @@ JUCE_BEGIN_NO_SANITIZE ("vptr")
+ 
+ #undef JUCE_VST3HEADERS_INCLUDE_HEADERS_ONLY
+ #define JUCE_GUI_BASICS_INCLUDE_XHEADERS 1
++#define JUCE_GUI_BASICS_INCLUDE_SCOPED_THREAD_DPI_AWARENESS_SETTER 1
+ 
+ #include <juce_audio_plugin_client/detail/juce_CheckSettingMacros.h>
+ #include <juce_audio_plugin_client/detail/juce_IncludeSystemHeaders.h>
+@@ -2442,7 +2443,18 @@ private:
+                         auto editorBounds = getSizeToContainChild();
+                         auto newSize = owner.createViewRect (owner.owner->scaleManager.convertToHostBounds (editorBounds.withZeroOrigin().toFloat()));
+ 
+-                        owner.plugFrame->resizeView (&owner, &newSize);
++                        {
++                           #if JUCE_WINDOWS && JUCE_WIN_PER_MONITOR_DPI_AWARE
++                            // JuceMasterPatches: hosts resize their window right here, in the DPI
++                            // awareness of this thread. In a timer or a callback of a web view that
++                            // may differ from the awareness of the window, and in Live the window
++                            // then got a size that was off by the scale of the display.
++                            const ScopedThreadDPIAwarenessSetter threadDpiAwarenessSetter { getWindowHandle() };
++                           #endif
++
++                            owner.plugFrame->resizeView (&owner, &newSize);
++                        }
++
+                         auto host = detail::PluginUtilities::getHostType();
+ 
+                        #if JUCE_MAC
+diff --git a/modules/juce_gui_extra/juce_gui_extra.cpp b/modules/juce_gui_extra/juce_gui_extra.cpp
+index f4644d1..bacaa8d 100644
+--- a/modules/juce_gui_extra/juce_gui_extra.cpp
++++ b/modules/juce_gui_extra/juce_gui_extra.cpp
+@@ -104,6 +104,7 @@
+    #include <windows.foundation.h>
+    #include <windows.foundation.collections.h>
+    #include <winuser.h>
++   #include <shellscalingapi.h>
+ 
+    JUCE_BEGIN_IGNORE_WARNINGS_MSVC (4265)
+    #include <wrl.h>
+diff --git a/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp b/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp
+index 9caca30..aa2733f 100644
+--- a/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp
++++ b/modules/juce_gui_extra/native/juce_WebBrowserComponent_windows.cpp
+@@ -628,9 +628,56 @@ public:
+         using LibraryRef = std::unique_ptr<typename std::pointer_traits<HMODULE>::element_type, decltype (&::FreeLibrary)>;
+         LibraryRef loaderHandle {nullptr, &::FreeLibrary};
+         ComSmartPtr<ICoreWebView2Environment> environment;
++        File userDataFolder;
++    };
++
++    /*  JuceMasterPatches: WebView2 reads extra browser arguments from an environment variable while
++        an environment is being created. All plug-ins in a process share that variable, and some of
++        them leave a fixed device scale factor in it, which suits only their own window. It would
++        make the page here ignore the scale of the window around it, so it's hidden for the moment.
++    */
++    class ScopedDeviceScaleFactorArgumentRemover
++    {
++    public:
++        ScopedDeviceScaleFactorArgumentRemover()
++        {
++            auto args = StringArray::fromTokens (original, " ", "\"");
++
++            for (auto i = args.size(); --i >= 0;)
++                if (args[i].startsWith ("--force-device-scale-factor"))
++                    args.remove (i);
++
++            const auto remaining = args.joinIntoString (" ");
++
++            if (remaining == original)
++                return;
++
++            SetEnvironmentVariableW (name, remaining.isNotEmpty() ? remaining.toWideCharPointer() : nullptr);
++            changed = true;
++        }
++
++        ~ScopedDeviceScaleFactorArgumentRemover()
++        {
++            if (changed)
++                SetEnvironmentVariableW (name, original.toWideCharPointer());
++        }
++
++    private:
++        static constexpr auto name = L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
++        const String original = SystemStats::getEnvironmentVariable (name, {});
++        bool changed = false;
++
++        JUCE_DECLARE_NON_COPYABLE (ScopedDeviceScaleFactorArgumentRemover)
++        JUCE_DECLARE_NON_MOVEABLE (ScopedDeviceScaleFactorArgumentRemover)
+     };
+ 
+     static std::optional<WebViewHandle> createWebViewHandle (const WebBrowserComponent::Options& options)
++    {
++        return createWebViewHandle (options, options.getWinWebView2BackendOptions().getUserDataFolder());
++    }
++
++    static std::optional<WebViewHandle> createWebViewHandle (const WebBrowserComponent::Options& options,
++                                                             const File& userDataFolderToUse)
+     {
+         using CreateWebViewEnvironmentWithOptionsFunc = HRESULT (__stdcall *) (PCWSTR, PCWSTR,
+                                                                                ICoreWebView2EnvironmentOptions*,
+@@ -642,6 +689,7 @@ public:
+             dllPath = "WebView2Loader.dll";
+ 
+         WebViewHandle result;
++        result.userDataFolder = userDataFolderToUse;
+ 
+         auto* createWebViewEnvironmentWithOptions = [&]() -> CreateWebViewEnvironmentWithOptionsFunc
+         {
+@@ -663,7 +711,8 @@ public:
+ 
+         auto webViewOptions = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+ 
+-        const auto userDataFolder = options.getWinWebView2BackendOptions().getUserDataFolder().getFullPathName();
++        const auto userDataFolder = userDataFolderToUse.getFullPathName();
++        const ScopedDeviceScaleFactorArgumentRemover argumentRemover;
+ 
+         auto hr = createWebViewEnvironmentWithOptions (nullptr,
+                                                        userDataFolder.isNotEmpty() ? userDataFolder.toWideCharPointer() : nullptr,
+@@ -1038,6 +1087,31 @@ private:
+         }
+     }
+ 
++    /*  JuceMasterPatches: a browser process has the DPI awareness of the window that it was started
++        for. It refuses windows with a different awareness (and environments with different browser
++        arguments) that use the same user data folder, and the view stays blank. Plug-in hosts mix
++        them: some run a second, DPI-unaware process for plug-ins, others open a plug-in window that
++        is DPI-unaware in a process that isn't. Such windows get a folder for their own kind.
++    */
++    File getUserDataFolderForWindow (HWND window) const
++    {
++        const auto sharedFolder = preferences.getWinWebView2BackendOptions().getUserDataFolder();
++
++        auto processAwareness = PROCESS_PER_MONITOR_DPI_AWARE;
++        GetProcessDpiAwareness (nullptr, &processAwareness);
++
++        const auto windowAwareness = GetAwarenessFromDpiAwarenessContext (GetWindowDpiAwarenessContext (window));
++
++        const auto isPerMonitorAware = processAwareness == PROCESS_PER_MONITOR_DPI_AWARE
++                                       && windowAwareness == DPI_AWARENESS_PER_MONITOR_AWARE;
++
++        if (sharedFolder == File{} || (isPerMonitorAware && ! sharedUserDataFolderRefused))
++            return sharedFolder;
++
++        return sharedFolder.getChildFile ("WebView2-dpi-p" + String ((int) processAwareness)
++                                          + "-w" + String ((int) windowAwareness));
++    }
++
+     void createWebView()
+     {
+         if (auto* peer = getPeer())
+@@ -1055,10 +1129,18 @@ private:
+             webView2ConstructionHelper.viewsWaitingForCreation.erase (this);
+             webView2ConstructionHelper.webView2BeingCreated = this;
+ 
+-            webViewHandle.environment->CreateCoreWebView2Controller ((HWND) peer->getNativeHandle(),
++            auto* window = (HWND) peer->getNativeHandle();
++            const auto contextOfCaller = GetThreadDpiAwarenessContext();
++            const ScopedThreadDPIAwarenessSetter threadDpiAwarenessSetter { window };
++
++            if (const auto folder = getUserDataFolderForWindow (window); folder != webViewHandle.userDataFolder)
++                if (auto handle = createWebViewHandle (preferences, folder))
++                    webViewHandle = std::move (*handle);
++
++            webViewHandle.environment->CreateCoreWebView2Controller (window,
+                 Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler> (
+                     [weakThis = WeakReference<WebView2> { this },
+-                     contextBeforeWebViewCreation = GetThreadDpiAwarenessContext()] (HRESULT, ICoreWebView2Controller* controller) -> HRESULT
++                     contextBeforeWebViewCreation = contextOfCaller] (HRESULT error, ICoreWebView2Controller* controller) -> HRESULT
+                     {
+                         if (weakThis != nullptr)
+                         {
+@@ -1066,6 +1148,10 @@ private:
+                             weakThis->triggerAsyncUpdate();
+                             webView2ConstructionHelper.webView2BeingCreated = nullptr;
+ 
++                            // The pending async update tries again, with a folder of its own
++                            if (error == HRESULT_FROM_WIN32 (ERROR_INVALID_STATE))
++                                weakThis->sharedUserDataFolderRefused = true;
++
+                             if (controller != nullptr)
+                             {
+                                 weakThis->webViewController = ComSmartPtr (controller, IncrementRef::yes);
+@@ -1185,6 +1271,10 @@ private:
+                 newBounds = (newBounds.toDouble() * peer->getPlatformScaleFactor()).toNearestInt();
+            #endif
+ 
++            // JuceMasterPatches: the controller takes the bounds in the DPI awareness of the calling
++            // thread, which may differ from that of the window (e.g. in a timer, in Live)
++            const ScopedThreadDPIAwarenessSetter threadDpiAwarenessSetter { owner.getWindowHandle() };
++
+             webViewController->put_Bounds ({ newBounds.getX(), newBounds.getY(),
+                                              newBounds.getRight(), newBounds.getBottom() });
+         }
+@@ -1215,6 +1305,7 @@ private:
+                            webMessageReceivedToken   { 0 };
+ 
+     bool inMoveFocusRequested = false;
++    bool sharedUserDataFolderRefused = false;
+ 
+     struct URLRequest
+     {
