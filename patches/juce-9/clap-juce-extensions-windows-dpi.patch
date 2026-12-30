@@ -1,8 +1,28 @@
 diff --git a/src/wrapper/clap-juce-wrapper.cpp b/src/wrapper/clap-juce-wrapper.cpp
-index fda2a3b..50f50c0 100644
+index fda2a3b..7f6988f 100644
 --- a/src/wrapper/clap-juce-wrapper.cpp
 +++ b/src/wrapper/clap-juce-wrapper.cpp
-@@ -1901,13 +1901,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -15,6 +15,7 @@
+ #include <new>
+ 
+ #define JUCE_GUI_BASICS_INCLUDE_XHEADERS 1
++#define JUCE_GUI_BASICS_INCLUDE_SCOPED_THREAD_DPI_AWARENESS_SETTER 1
+ #include <juce_core/system/juce_CompilerWarnings.h>
+ #include <juce_core/system/juce_TargetPlatform.h>
+ #include <juce_audio_processors/juce_audio_processors.h>
+@@ -37,6 +38,11 @@
+ #include <juce_audio_plugin_client/detail/juce_VSTWindowUtilities.h>
+ #endif
+ 
++#if JUCE_WINDOWS
++#include <optional>
++#include <shellscalingapi.h>
++#endif
++
+ JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wunused-parameter", "-Wsign-conversion", "-Wfloat-conversion",
+                                     "-Wfloat-equal")
+ JUCE_BEGIN_IGNORE_WARNINGS_MSVC(4100 4127 4244)
+@@ -1901,13 +1907,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          }
      }
  
@@ -31,7 +51,7 @@ index fda2a3b..50f50c0 100644
                  auto evt = clap_event_param_value();
                  evt.header.size = sizeof(clap_event_param_value);
                  evt.header.type = (uint16_t)CLAP_EVENT_PARAM_VALUE;
-@@ -1992,6 +2007,9 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -1992,6 +2013,9 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          case CLAP_EVENT_PARAM_VALUE:
          {
              auto paramEvent = reinterpret_cast<const clap_event_param_value *>(event);
@@ -41,7 +61,232 @@ index fda2a3b..50f50c0 100644
              handleParameterChangeEvent(paramEvent);
          }
          break;
-@@ -2106,7 +2124,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2074,6 +2098,224 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+         return false;
+     }
+ 
++#if JUCE_WINDOWS
++    struct EditorWrapperComponent;
++
++    /*
++     * JuceMasterPatches: when a window goes back and forth at the border of two displays with
++     * different scales, the scale can change several times within a second. The host then still
++     * sends sizes that belong to an earlier scale: REAPER repeats the size it was last asked for,
++     * Bitwig keeps the pixels of its window. Divided by the current scale, such a size gave the
++     * editor another size, and the editor kept it.
++     *
++     * None of these sizes was chosen by the user. After each change of the scale the editor
++     * therefore keeps its size, and the host is asked for that size again until it has it. If the
++     * host insists on another size, the editor follows. Once the host has the right size, only a
++     * size that belongs to the other scale is still ignored for a moment. Any other size comes
++     * from the user. juce-vst3-windows-dpi-moves.patch does the same for VST3.
++     *
++     * The window of the editor itself is the other source of such sizes: when the scale changes
++     * between a resize and the message about it, the old pixels are read with the new scale. For
++     * that moment the editor therefore doesn't take its size from its own window either.
++     */
++    class ScaleChangeGuard final : private juce::Timer
++    {
++      public:
++        explicit ScaleChangeGuard(EditorWrapperComponent &w) : wrapper(w) {}
++
++        void viewAttached()
++        {
++            stopTimer();
++            timeOfChange.reset();
++            hostSize.reset();
++            settled = true;
++            dpi = getDpiOfPerMonitorAwareWindow();
++        }
++
++        /** Must be called before a size is exchanged with the host. */
++        void checkScale()
++        {
++            const auto previous = std::exchange(dpi, getDpiOfPerMonitorAwareWindow());
++
++            if (!dpi.has_value() || !previous.has_value() || *dpi == *previous)
++                return;
++
++            scaleRatio = dpi->window != previous->window
++                             ? (float)dpi->window / (float)previous->window
++                             : (float)dpi->display / (float)previous->display;
++            timeOfChange = juce::Time::getMillisecondCounter();
++            hostSize.reset();
++            numRequests = 0;
++            settled = false;
++            startTimer(confirmationDelayMs);
++        }
++
++        /** Must be called before the host is asked for a size. */
++        void requestStarts() { resizedDuringRequest = false; }
++
++        /** Must be called when the host has accepted the size. It need not call guiSetSize() then,
++            but it may have done so during the request, with a size that it prefers. */
++        void requestAccepted(juce::Rectangle<int> size)
++        {
++            if (!settled && !resizedDuringRequest)
++                hostSize = size.withZeroOrigin();
++        }
++
++        /** Returns true if the editor must keep its size. */
++        bool handleResize(juce::Rectangle<int> newHostSize)
++        {
++            resizedDuringRequest = true;
++            checkScale();
++
++            if (!hasChangedWithin(scaleChangeDurationMs))
++            {
++                settled = true;
++                return false;
++            }
++
++            if (settled)
++            {
++                if (isWantedSize(newHostSize))
++                    return true;
++
++                if (!belongsToOtherScale(newHostSize))
++                {
++                    timeOfChange.reset();
++                    return false;
++                }
++
++                settled = false;
++            }
++
++            hostSize = newHostSize;
++            startTimer(isWantedSize(newHostSize) ? confirmationDelayMs : correctionDelayMs);
++            return true;
++        }
++
++        /** The size that the editor's own window reports now may belong to another scale. */
++        bool isScaleChanging()
++        {
++            checkScale();
++            return hasChangedWithin(scaleChangeDurationMs);
++        }
++
++      private:
++        static constexpr juce::uint32 scaleChangeDurationMs = 1500, displayChangeDurationMs = 500;
++        static constexpr int idleIntervalMs = 200, correctionDelayMs = 40, confirmationDelayMs = 150,
++                             maxNumRequests = 6;
++
++        struct Dpi
++        {
++            UINT window, display;
++            bool operator==(const Dpi &other) const
++            {
++                return window == other.window && display == other.display;
++            }
++        };
++
++        void timerCallback() override
++        {
++            startTimer(idleIntervalMs);
++            checkScale();
++
++            if (settled)
++            {
++                if (!hasChangedWithin(scaleChangeDurationMs))
++                    stopTimer();
++
++                return;
++            }
++
++            // The window gets the scale of its new display a little later than it gets there
++            if (dpi.has_value() && dpi->window != dpi->display &&
++                hasChangedWithin(displayChangeDurationMs))
++            {
++                startTimer(correctionDelayMs);
++                return;
++            }
++
++            if (!hostSize.has_value() || isWantedSize(*hostSize))
++            {
++                settled = true;
++                wrapper.matchWindowToEditor();
++            }
++            else if (numRequests < maxNumRequests)
++            {
++                ++numRequests;
++                startTimer(confirmationDelayMs);
++                wrapper.resizeHostWindow();
++            }
++            else
++            {
++                settled = true;
++                wrapper.setSizeFromHost(*hostSize);
++            }
++        }
++
++        bool hasChangedWithin(juce::uint32 durationMs) const
++        {
++            return timeOfChange.has_value() &&
++                   juce::Time::getMillisecondCounter() - *timeOfChange < durationMs;
++        }
++
++        juce::Rectangle<int> getWantedSize() const
++        {
++            return wrapper.convertToHostBounds(wrapper.getSizeToContainChild().withZeroOrigin());
++        }
++
++        bool isWantedSize(juce::Rectangle<int> size) const
++        {
++            const auto wanted = getWantedSize();
++            return std::abs(wanted.getWidth() - size.getWidth()) <= 1 &&
++                   std::abs(wanted.getHeight() - size.getHeight()) <= 1;
++        }
++
++        bool belongsToOtherScale(juce::Rectangle<int> size) const
++        {
++            const auto wanted = getWantedSize().toFloat();
++            const auto distanceFrom = [&](float scale) {
++                return std::abs((float)size.getWidth() - wanted.getWidth() * scale) +
++                       std::abs((float)size.getHeight() - wanted.getHeight() * scale);
++            };
++
++            return distanceFrom(scaleRatio) < distanceFrom(1.0f) ||
++                   distanceFrom(1.0f / scaleRatio) < distanceFrom(1.0f);
++        }
++
++        /** Windows gives a window that isn't aware of the DPI of each display the same size on all
++            displays, so there is nothing to do for it. */
++        std::optional<Dpi> getDpiOfPerMonitorAwareWindow() const
++        {
++            const auto hwnd =
++                wrapper.getPeer() != nullptr ? (HWND)wrapper.getWindowHandle() : nullptr;
++
++            if (hwnd == nullptr ||
++                GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd)) !=
++                    DPI_AWARENESS_PER_MONITOR_AWARE)
++                return {};
++
++            const juce::ScopedThreadDPIAwarenessSetter threadDpiAwarenessSetter{hwnd};
++
++            const auto window = GetDpiForWindow(hwnd);
++            const auto display =
++                MonitorFromWindow(GetAncestor(hwnd, GA_ROOT), MONITOR_DEFAULTTONEAREST);
++            UINT dpiX = 0, dpiY = 0;
++
++            return Dpi{window, SUCCEEDED(GetDpiForMonitor(display, MDT_DEFAULT, &dpiX, &dpiY))
++                                   ? dpiX
++                                   : window};
++        }
++
++        EditorWrapperComponent &wrapper;
++        std::optional<Dpi> dpi;
++        std::optional<juce::uint32> timeOfChange;
++        std::optional<juce::Rectangle<int>> hostSize;
++        float scaleRatio = 1.0f;
++        int numRequests = 0;
++        bool settled = true, resizedDuringRequest = false;
++    };
++#endif
++
+     struct EditorWrapperComponent : Component
+     {
+         using HostType = clap::helpers::HostProxy<
+@@ -2106,7 +2348,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
                      std::make_unique<EditorHostContext>(host, clapWrapper.clapIDByParamPtr);
                  editor->setHostContext(editorHostContext.get());
  #endif
@@ -55,7 +300,7 @@ index fda2a3b..50f50c0 100644
                  editor->setScaleFactor(clapWrapper.guiScaleFactor);
  #endif
  
-@@ -2136,9 +2159,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2136,9 +2383,28 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
              return {};
          }
  
@@ -85,11 +330,40 @@ index fda2a3b..50f50c0 100644
              if (juce::isWithin(desktopScale, 1.0f, 1.0e-3f))
                  return pluginRect;
  
-@@ -2152,12 +2194,17 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2148,16 +2414,58 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+                     juce::roundToInt((float)pluginRect.getHeight() * desktopScale)};
+         }
+ 
++        // ホストから届いた物理ピクセルの大きさを、論理ピクセルに直して当てる。
++        void setSizeFromHost(juce::Rectangle<int> hostSize)
++        {
++            const juce::ScopedValueSetter<bool> resizingFromHostSetter{resizingFromHost, true};
++            const auto s = getHostScale();
++            setSize(juce::roundToInt((float)hostSize.getWidth() / s),
++                    juce::roundToInt((float)hostSize.getHeight() / s));
++        }
++
++#if JUCE_WINDOWS
++        // 倍率が変わったあとに自分の窓だけが別の大きさになっていたら、エディターの大きさに合わせ直す。
++        void matchWindowToEditor()
++        {
++            if (editor != nullptr)
++            {
++                const juce::ScopedValueSetter<bool> resizingParentSetter{resizingParent, true};
++                lastBounds = getSizeToContainChild();
++                setBounds(lastBounds.withZeroOrigin());
++            }
++        }
++#endif
++
+         void resizeHostWindow()
          {
              if (editor != nullptr)
              {
 -                auto editorBounds = getSizeToContainChild().withPosition(0, 0);
++#if JUCE_WINDOWS
++                scaleChangeGuard.checkScale();
++#endif
 +                auto editorBounds = getSizeToContainChild().withPosition(0, 0); // 論理(transform込み)
 +                // ホストへは getHostScale(=ピアの物理スケール) を掛けた物理ピクセルで要求する。
 +                //  Windows/Linux とも peerScale を掛ける（macOS は getHostScale=guiScaleFactor）。
@@ -101,25 +375,73 @@ index fda2a3b..50f50c0 100644
                      if (host.canUseGui())
 -                        host.guiRequestResize((uint32_t)editorBounds.getWidth(),
 -                                              (uint32_t)editorBounds.getHeight());
-+                        host.guiRequestResize((uint32_t)hostBounds.getWidth(),
-+                                              (uint32_t)hostBounds.getHeight());
++                    {
++#if JUCE_WINDOWS
++                        scaleChangeGuard.requestStarts();
++#endif
++                        const auto accepted =
++                            host.guiRequestResize((uint32_t)hostBounds.getWidth(),
++                                                  (uint32_t)hostBounds.getHeight());
++#if JUCE_WINDOWS
++                        if (accepted)
++                            scaleChangeGuard.requestAccepted(hostBounds);
++#else
++                        juce::ignoreUnused(accepted);
++#endif
++                    }
                  }
  
                  setBounds(editorBounds.withPosition(0, 0));
-@@ -2173,7 +2220,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
-                 {
-                     const juce::ScopedValueSetter<bool> resizingChildSetter{resizingChild, true};
+@@ -2168,6 +2476,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+         {
+             if (editor != nullptr)
+             {
++#if JUCE_WINDOWS
++                // Windows はピアスケール一本へ統一するため transform は掛けない（二重適用回避）。
++                //  エディターの大きさも変わらない。lastBounds から戻すと、大きさを変えている最中に
++                //  倍率が変わったとき、途中の大きさを拾ってしまう。
++                juce::ignoreUnused(scale);
++#else
+                 auto prevEditorBounds = editor->getLocalArea(this, lastBounds);
  
-+                  #if !JUCE_WINDOWS
-+                    // Windows はピアスケール一本へ統一するため transform は掛けない（二重適用回避）。
+                 {
+@@ -2176,6 +2490,7 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
                      editor->setScaleFactor(scale);
-+                  #else
-+                    juce::ignoreUnused(scale);
-+                  #endif
                      editor->setBounds(prevEditorBounds.withPosition(0, 0));
                  }
++#endif
  
-@@ -2387,15 +2439,27 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+                 lastBounds = getSizeToContainChild();
+ 
+@@ -2195,6 +2510,10 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+         }
+         void resized() override
+         {
++#if JUCE_WINDOWS
++            if (!resizingFromHost && scaleChangeGuard.isScaleChanging())
++                return;
++#endif
+             if (editor != nullptr)
+             {
+                 if (!resizingParent)
+@@ -2238,9 +2557,15 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+ 
+       private:
+         juce::Rectangle<int> lastBounds;
+-        bool resizingChild = false, resizingParent = false;
++        bool resizingChild = false, resizingParent = false, resizingFromHost = false;
+ #if JUCE_WINDOWS && JUCE_VERSION >= 0x070006
+         juce::detail::WindowsHooks hooks;
++#endif
++#if JUCE_WINDOWS
++      public:
++        ScaleChangeGuard scaleChangeGuard{*this};
++
++      private:
+ #endif
+         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EditorWrapperComponent)
+     };
+@@ -2387,15 +2712,30 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
  
      bool guiSetSize(uint32_t width, uint32_t height) noexcept override
      {
@@ -139,9 +461,12 @@ index fda2a3b..50f50c0 100644
 +      #if JUCE_WINDOWS || JUCE_LINUX || JUCE_BSD
 +        // ホストからは物理ピクセルで来るため、ピアスケールで割って論理ピクセルへ変換して設定する。
 +        //  （Linux GNOME: peerScale=2.0 → 物理 784 を 論理 392 へ。KDE: peerScale=1.0 で変化なし）
-+        const auto s = editorWrapper->getHostScale();
-+        editorWrapper->setSize(juce::roundToInt((float)width / s),
-+                               juce::roundToInt((float)height / s));
++        const juce::Rectangle<int> hostSize{(int)width, (int)height};
++       #if JUCE_WINDOWS
++        if (editorWrapper->scaleChangeGuard.handleResize(hostSize))
++            return true;
++       #endif
++        editorWrapper->setSizeFromHost(hostSize);
 +      #else
          const auto b = juce::Rectangle{(int)width, (int)height};
          editorWrapper->setSize(b.getWidth(), b.getHeight());
@@ -149,11 +474,14 @@ index fda2a3b..50f50c0 100644
          return true;
      }
  
-@@ -2404,7 +2468,14 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2404,7 +2744,17 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          const juce::MessageManagerLock mmLock;
          if (editorWrapper != nullptr && editorWrapper->editor != nullptr)
          {
 +          #if JUCE_WINDOWS || JUCE_LINUX || JUCE_BSD
++           #if JUCE_WINDOWS
++            editorWrapper->scaleChangeGuard.checkScale();
++           #endif
 +            // editorWrapper の bounds は論理(transform込み)ピクセル。ホストへはピアスケールを掛けた
 +            //  物理ピクセルで返す（Linux GNOME の見切れ対策。KDE は peerScale=1.0 で no-op）。
 +            const auto b =
@@ -164,7 +492,7 @@ index fda2a3b..50f50c0 100644
              *width = (uint32_t)b.getWidth();
              *height = (uint32_t)b.getHeight();
              return true;
-@@ -2529,19 +2600,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2529,19 +2879,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          const juce::MessageManagerLock mmLock;
          editorWrapper->setVisible(false);
          editorWrapper->addToDesktop(0, (void *)window);
@@ -186,7 +514,7 @@ index fda2a3b..50f50c0 100644
          auto *display = juce::XWindowSystem::getInstance()->getDisplay();
          juce::X11Symbols::getInstance()->xReparentWindow(
              display, (Window)editorWrapper->getWindowHandle(), window, 0, 0);
-@@ -2556,19 +2616,8 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+@@ -2556,20 +2895,10 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
          editorWrapper->setVisible(false);
          editorWrapper->setTopLeftPosition(0, 0);
          editorWrapper->addToDesktop(0, (void *)window);
@@ -206,9 +534,11 @@ index fda2a3b..50f50c0 100644
 +        // JuceMasterPatches: upstream pins the peer to 1:1 here (#183, #209), because it scales with an editor transform.
 +        // This patch scales with the peer instead (see getHostScale), so the peer keeps following the window's DPI.
          editorWrapper->setVisible(true);
++        editorWrapper->scaleChangeGuard.viewAttached();
          return true;
      }
-@@ -2584,6 +2633,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
+ #endif
+@@ -2584,6 +2913,12 @@ class ClapJuceWrapper : public clap::helpers::Plugin<
      };
      PushPopQ<ParamChange, 4096 * 16> uiParamChangeQ;
  
