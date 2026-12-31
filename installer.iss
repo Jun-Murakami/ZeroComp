@@ -91,7 +91,7 @@ Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; Fil
 
 [Run]
 ; Install Visual C++ Redistributable only if needed
-Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/quiet /norestart"; StatusMsg: "Installing Microsoft Visual C++ Redistributables..."; Check: NeedsVCRedist; Flags: waituntilterminated
+Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/quiet /norestart"; StatusMsg: "Installing Microsoft Visual C++ Redistributables..."; Check: NeedsVCRedist; Flags: waituntilterminated skipifdoesntexist
 
 ; Optionally run the standalone app after installation (disabled)
 ; Filename: "{code:GetStandalonePath}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Components: standalone
@@ -164,6 +164,62 @@ begin
   Result := True;
 end;
 
+// The folder of the last installation, so that an update replaces the files instead of adding a second
+// copy. [Registry] keeps the ones of the plugin formats.
+function PreviousFolder(Key, Default: String): String;
+var
+  Path: String;
+begin
+  Result := Default;
+  if RegQueryStringValue(HKLM64, Key, '{#MyAppName}', Path) and (FileExists(Path) or DirExists(Path)) then
+    Result := ExtractFileDir(Path);
+end;
+
+// The same for the standalone application. Before 1.5.0 only its Start Menu shortcut knew the folder.
+function PreviousAppFolder(Default: String): String;
+var
+  Folder, Group, OldGroup, Target: String;
+  Shell, Shortcut: Variant;
+begin
+  Result := Default;
+  Folder := GetPreviousData('StandalonePath', '');
+  if (Folder <> '') and FileExists(Folder + '\{#MyAppExeName}') then
+  begin
+    Result := Folder;
+    Exit;
+  end;
+
+  if not RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#MyAppId}_is1', 'Inno Setup: Icon Group', Group) then
+  begin
+    Group := '{#MyAppName}';
+#ifdef OldCommonAppId
+    if RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#OldCommonAppId}_is1', 'Inno Setup: Icon Group', OldGroup) then
+      Group := OldGroup;
+#endif
+  end;
+  Group := ExpandConstant('{commonprograms}') + '\' + Group + '\{#MyAppName}.lnk';
+  if FileExists(Group) then
+  begin
+    try
+      Shell := CreateOleObject('WScript.Shell');
+      Shortcut := Shell.CreateShortcut(Group);
+      Target := Shortcut.TargetPath;
+      if FileExists(Target) then
+        Result := ExtractFileDir(Target);
+    except
+      Log('Could not read ' + Group + ': ' + GetExceptionMessage);
+    end;
+  end;
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if IsComponentSelected('standalone') then
+    SetPreviousData(PreviousDataKey, 'StandalonePath', StandalonePath)
+  else
+    SetPreviousData(PreviousDataKey, 'StandalonePath', GetPreviousData('StandalonePath', ''));
+end;
+
 procedure InitializeWizard;
 var
   LeftOut: String;
@@ -190,16 +246,16 @@ begin
 
   // Add input fields for each component
   PathSelectionPage.Add('Standalone Application:');
-  PathSelectionPage.Values[0] := ExpandConstant('{autopf}\ZeroComp');
+  PathSelectionPage.Values[0] := PreviousAppFolder(ExpandConstant('{autopf}\ZeroComp'));
 
   PathSelectionPage.Add('VST3 Plugin:');
-  PathSelectionPage.Values[1] := ExpandConstant('{commoncf64}\VST3');
+  PathSelectionPage.Values[1] := PreviousFolder('Software\VST3', ExpandConstant('{commoncf64}\VST3'));
 
   PathSelectionPage.Add('CLAP Plugin:');
-  PathSelectionPage.Values[2] := ExpandConstant('{commoncf64}\CLAP');
+  PathSelectionPage.Values[2] := PreviousFolder('Software\CLAP', ExpandConstant('{commoncf64}\CLAP'));
 
   PathSelectionPage.Add('AAX Plugin (Pro Tools):');
-  PathSelectionPage.Values[3] := ExpandConstant('{commoncf64}\Avid\Audio\Plug-Ins');
+  PathSelectionPage.Values[3] := PreviousFolder('Software\Avid\ProTools\AAX', ExpandConstant('{commoncf64}\Avid\Audio\Plug-Ins'));
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -257,9 +313,9 @@ begin
     // Check and download Visual C++ Redistributable only if needed
     if NeedsVCRedist() then
     begin
-      if MsgBox('Microsoft Visual C++ Redistributables are required but not installed.' + #13#10 + #13#10 +
-                'Would you like to download and install them now?' + #13#10 +
-                '(Required for ZeroComp to run properly)', mbConfirmation, MB_YESNO) = IDYES then
+      if SuppressibleMsgBox('Microsoft Visual C++ Redistributables are required but not installed.' + #13#10 + #13#10 +
+                            'Would you like to download and install them now?' + #13#10 +
+                            '(Required for ZeroComp to run properly)', mbConfirmation, MB_YESNO, IDYES) = IDYES then
       begin
         DownloadPage.Clear;
         DownloadPage.Add('https://aka.ms/vs/17/release/vc_redist.x64.exe', 'vc_redist.x64.exe', '');
@@ -268,18 +324,18 @@ begin
           DownloadPage.Download;
           Result := True;
         except
-          MsgBox('Failed to download Visual C++ Redistributables.' + #13#10 +
-                 'ZeroComp may not work properly without them.' + #13#10 + #13#10 +
-                 'You can download them manually from:' + #13#10 +
-                 'https://aka.ms/vs/17/release/vc_redist.x64.exe', mbError, MB_OK);
+          SuppressibleMsgBox('Failed to download Visual C++ Redistributables.' + #13#10 +
+                             'ZeroComp may not work properly without them.' + #13#10 + #13#10 +
+                             'You can download them manually from:' + #13#10 +
+                             'https://aka.ms/vs/17/release/vc_redist.x64.exe', mbError, MB_OK, IDOK);
           Result := True; // Continue installation anyway
         end;
       end
       else
       begin
-        MsgBox('Warning: ZeroComp may not work without Visual C++ Redistributables.' + #13#10 + #13#10 +
-               'You can download them later from:' + #13#10 +
-               'https://aka.ms/vs/17/release/vc_redist.x64.exe', mbInformation, MB_OK);
+        SuppressibleMsgBox('Warning: ZeroComp may not work without Visual C++ Redistributables.' + #13#10 + #13#10 +
+                           'You can download them later from:' + #13#10 +
+                           'https://aka.ms/vs/17/release/vc_redist.x64.exe', mbInformation, MB_OK, IDOK);
       end;
     end
     else
@@ -319,124 +375,6 @@ begin
       until not FindNext(FindRec);
     finally
       FindClose(FindRec);
-    end;
-  end;
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  TestFile: String;
-  FileLocked: Boolean;
-  TargetPath: String;
-begin
-  Result := '';
-  FileLocked := False;
-
-  // Check if VST3 plugin file is locked (in use by a DAW)
-  if IsComponentSelected('vst3') then
-  begin
-    // Use the stored path or default
-    if VST3Path <> '' then
-      TargetPath := VST3Path
-    else
-      TargetPath := ExpandConstant('{commoncf64}\VST3');
-
-    TestFile := TargetPath + '\ZeroComp.vst3\Contents\x86_64-win\ZeroComp.vst3';
-    if FileExists(TestFile) then
-    begin
-      FileLocked := not DeleteFile(TestFile);
-      if FileLocked then
-      begin
-        Log('VST3 plugin appears to be in use (file locked)');
-        if MsgBox('The VST3 plugin appears to be in use by a DAW.' + #13#10 + #13#10 +
-                  'Please close any DAW that might be using ZeroComp and try again.' + #13#10 + #13#10 +
-                  'Continue anyway? (Installation may fail)', mbConfirmation, MB_YESNO) = IDNO then
-        begin
-          Result := 'Plugin files are locked. Please close your DAW and try again.';
-          Exit;
-        end;
-      end;
-    end;
-  end;
-
-  // Check if CLAP plugin file is locked
-  if IsComponentSelected('clap') and not FileLocked then
-  begin
-    if CLAPPath <> '' then
-      TargetPath := CLAPPath
-    else
-      TargetPath := ExpandConstant('{commoncf64}\CLAP');
-
-    TestFile := TargetPath + '\ZeroComp.clap';
-    if FileExists(TestFile) then
-    begin
-      FileLocked := not DeleteFile(TestFile);
-      if FileLocked then
-      begin
-        Log('CLAP plugin appears to be in use (file locked)');
-        if MsgBox('The CLAP plugin appears to be in use by a DAW.' + #13#10 + #13#10 +
-                  'Please close any DAW that might be using ZeroComp and try again.' + #13#10 + #13#10 +
-                  'Continue anyway? (Installation may fail)', mbConfirmation, MB_YESNO) = IDNO then
-        begin
-          Result := 'Plugin files are locked. Please close your DAW and try again.';
-          Exit;
-        end;
-      end;
-    end;
-  end;
-
-  // Check if AAX plugin file is locked
-  if IsComponentSelected('aax') and not FileLocked then
-  begin
-    // Use the stored path or default
-    if AAXPath <> '' then
-      TargetPath := AAXPath
-    else
-      TargetPath := ExpandConstant('{commoncf64}\Avid\Audio\Plug-Ins');
-
-    // 既存の AAX バンドルを丸ごと削除してからインストール（入れ子防止）
-    if DirExists(TargetPath + '\ZeroComp.aaxplugin') then
-    begin
-      Log('Removing existing AAX bundle to avoid nested installation');
-      ClearAttributesTree(TargetPath + '\ZeroComp.aaxplugin');
-      if not DelTree(TargetPath + '\ZeroComp.aaxplugin', True, True, True) then
-      begin
-        Log('Failed to remove existing AAX bundle (possibly in use)');
-        if MsgBox('The AAX plugin appears to be in use by Pro Tools.' + #13#10 + #13#10 +
-                  'Please close Pro Tools and try again.' + #13#10 + #13#10 +
-                  'Continue anyway? (Installation may fail)', mbConfirmation, MB_YESNO) = IDNO then
-        begin
-          Result := 'Plugin files are locked. Please close Pro Tools and try again.';
-          Exit;
-        end;
-      end;
-    end;
-  end;
-
-  // Check if Standalone executable is running
-  if IsComponentSelected('standalone') and not FileLocked then
-  begin
-    // Use the stored path or default
-    if StandalonePath <> '' then
-      TargetPath := StandalonePath
-    else
-      TargetPath := ExpandConstant('{autopf}\ZeroComp');
-
-    TestFile := TargetPath + '\ZeroComp.exe';
-    if FileExists(TestFile) then
-    begin
-      FileLocked := not DeleteFile(TestFile);
-      if FileLocked then
-      begin
-        Log('Standalone application appears to be running');
-        if MsgBox('ZeroComp standalone application appears to be running.' + #13#10 + #13#10 +
-                  'Please close it and try again.' + #13#10 + #13#10 +
-                  'Continue anyway? (Installation may fail)', mbConfirmation, MB_YESNO) = IDNO then
-        begin
-          Result := 'ZeroComp.exe is running. Please close it and try again.';
-          Exit;
-        end;
-      end;
     end;
   end;
 end;
@@ -546,6 +484,76 @@ begin
     Result := GetStandalonePath('')
   else
     Result := ExpandConstant('{autopf}\ZeroComp');
+end;
+
+// True while a program has the file open, such as a DAW with the plugin loaded. Does not change the
+// file. Tried more than once: a virus scanner can hold it for a moment.
+function FileInUse(Path: String): Boolean;
+var
+  Stream: TFileStream;
+  I: Integer;
+begin
+  Result := False;
+  if not FileExists(Path) then
+    Exit;
+  SetFileAttributes(Path, FILE_ATTRIBUTE_NORMAL); // a read-only file cannot be opened for writing
+  for I := 1 to 4 do
+  begin
+    try
+      Stream := TFileStream.Create(Path, fmOpenReadWrite or fmShareExclusive);
+      Stream.Free;
+      Result := False;
+      Exit;
+    except
+      Result := True;
+      Sleep(250);
+    end;
+  end;
+  Log('In use: ' + Path);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  InUse, Bundle: String;
+begin
+  Result := '';
+
+  // Everything is checked before anything is removed: when this stops, the old version still works
+  InUse := '';
+  if IsComponentSelected('vst3') and FileInUse(GetVST3Path('') + '\{#MyAppName}.vst3\Contents\x86_64-win\{#MyAppName}.vst3') then
+    InUse := InUse + '- VST3 Plugin' + #13#10;
+  if IsComponentSelected('clap') and FileInUse(GetCLAPPath('') + '\{#MyAppName}.clap') then
+    InUse := InUse + '- CLAP Plugin' + #13#10;
+  if IsComponentSelected('aax') and FileInUse(GetAAXPath('') + '\{#MyAppName}.aaxplugin\Contents\x64\{#MyAppName}.aaxplugin') then
+    InUse := InUse + '- AAX Plugin (Pro Tools)' + #13#10;
+  if IsComponentSelected('standalone') and FileInUse(GetStandalonePath('') + '\{#MyAppExeName}') then
+    InUse := InUse + '- Standalone Application' + #13#10;
+  if InUse <> '' then
+  begin
+    if SuppressibleMsgBox('These parts of {#MyAppName} are in use:' + #13#10 + #13#10 + InUse + #13#10 +
+                          'Please close your DAW and the standalone application, and try again.' + #13#10 + #13#10 +
+                          'Continue anyway? (Installation may fail)', mbConfirmation, MB_YESNO, IDNO) = IDNO then
+    begin
+      Result := '{#MyAppName} is in use. Please close your DAW and try again.';
+      Exit;
+    end;
+  end;
+
+  // 既存の AAX バンドルを丸ごと削除してからインストール（入れ子防止）
+  Bundle := GetAAXPath('') + '\{#MyAppName}.aaxplugin';
+  if IsComponentSelected('aax') and DirExists(Bundle) then
+  begin
+    Log('Removing existing AAX bundle to avoid nested installation');
+    ClearAttributesTree(Bundle);
+    if not DelTree(Bundle, True, True, True) then
+    begin
+      Log('Failed to remove existing AAX bundle (possibly in use)');
+      if SuppressibleMsgBox('The AAX plugin appears to be in use by Pro Tools.' + #13#10 + #13#10 +
+                            'Please close Pro Tools and try again.' + #13#10 + #13#10 +
+                            'Continue anyway? (Installation may fail)', mbConfirmation, MB_YESNO, IDNO) = IDNO then
+        Result := 'Plugin files are locked. Please close Pro Tools and try again.';
+    end;
+  end;
 end;
 
 procedure DeinitializeUninstall();
